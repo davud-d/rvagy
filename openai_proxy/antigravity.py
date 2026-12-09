@@ -764,6 +764,12 @@ def usage_from(payload: dict) -> dict | None:
     }
     if thoughts:
         usage["completion_tokens_details"] = {"reasoning_tokens": thoughts}
+    # Попадание в кэш промпта бэкенд сообщает только когда оно было,
+    # поэтому details пишем лишь при наличии поля; 0 значит «не попало».
+    if "cachedContentTokenCount" in meta:
+        usage["prompt_tokens_details"] = {
+            "cached_tokens": int(meta.get("cachedContentTokenCount") or 0)
+        }
     return usage
 
 

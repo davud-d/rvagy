@@ -85,6 +85,10 @@ Antigravity) и `metadata.ideType = ANTIGRAVITY, plugin_type = GEMINI` в
 - `/v1/chat/completions` — обычный ответ или SSE при `"stream": true`;
   «мысли» модели уходят в `reasoning_content`, usage собирается из
   `usageMetadata` (включая `thoughtsTokenCount` -> `reasoning_tokens`).
+  Попадание в кэш промпта, когда бэкенд о нём сообщает, видно в
+  `usage.prompt_tokens_details.cached_tokens`; живая проверка —
+  `python3 -m openai_proxy.live_cache_check` (два одинаковых запроса подряд,
+  тратит токены под твоим OAuth-токеном).
 - `tools` переводятся в нативные вызовы: `functionDeclarations` в запросе,
   `tool_calls` в ответе (`finish_reason: "tool_calls"`), история с
   `role: "tool"` — в `functionResponse`. `thoughtSignature` модели едет

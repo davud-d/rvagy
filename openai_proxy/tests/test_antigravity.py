@@ -580,6 +580,18 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(usage, {"prompt_tokens": 4, "completion_tokens": 8, "total_tokens": 12,
                                  "completion_tokens_details": {"reasoning_tokens": 2}})
 
+    def test_usage_reports_cached_tokens(self):
+        usage = usage_from({"usageMetadata": {"promptTokenCount": 12000,
+                                              "candidatesTokenCount": 4,
+                                              "cachedContentTokenCount": 11500,
+                                              "totalTokenCount": 12004}})
+        self.assertEqual(usage["prompt_tokens_details"], {"cached_tokens": 11500})
+        self.assertNotIn("completion_tokens_details", usage)
+
+    def test_usage_without_cache_field_has_no_details(self):
+        usage = usage_from({"usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 1}})
+        self.assertNotIn("prompt_tokens_details", usage)
+
     def test_parse_models_handles_list_and_dict(self):
         self.assertEqual(parse_models({"models": [{"id": "m1"}]})[0].id, "m1")
         self.assertEqual(parse_models({"models": {"m2": {"displayName": "M 2"}}})[0].display_name, "M 2")
