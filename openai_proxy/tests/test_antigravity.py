@@ -32,6 +32,7 @@ from openai_proxy.antigravity import (
     to_gemini_request,
     tool_calls_from_text,
     usage_from,
+    user_agent,
 )
 from openai_proxy.server import Config, make_server
 
@@ -108,7 +109,12 @@ class FakeCloudCode(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) or b"{}"
         body = json.loads(raw)
         type(self).calls.append(
-            {"path": self.path, "body": body, "auth": self.headers.get("authorization", "")}
+            {
+                "path": self.path,
+                "body": body,
+                "auth": self.headers.get("authorization", ""),
+                "user_agent": self.headers.get("user-agent", ""),
+            }
         )
         path = self.path.split("?", 1)[0]
         if path.endswith(":loadCodeAssist"):
@@ -215,6 +221,20 @@ class ClientTest(unittest.TestCase):
         paths = [call["path"] for call in FakeCloudCode.calls]
         self.assertTrue(paths[0].endswith(":loadCodeAssist"))
         self.assertEqual(FakeCloudCode.calls[1]["body"]["project"], "proj-42")
+
+    def test_user_agent_matches_cli_format(self):
+        # Голое `antigravity-client` сервер принимает только для `claude-*`,
+        # `gemini-4-*` на него отвечают 404 «Requested entity was not found».
+        self.assertRegex(user_agent(), r"^antigravity/cli/\d+(?:\.\d+)+$")
+
+    def test_client_sends_cli_user_agent(self):
+        with running(FakeCloudCode) as (base, _):
+            client = AntigravityClient(FakeTokens(), base=base)
+            client.models()
+        sent = [call["user_agent"] for call in FakeCloudCode.calls]
+        self.assertTrue(sent)
+        for value in sent:
+            self.assertRegex(value, r"^antigravity/cli/\d+(?:\.\d+)+$")
 
     def test_generate_sends_gemini_request(self):
         with running(FakeCloudCode) as (base, _):

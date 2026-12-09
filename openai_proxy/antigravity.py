@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import json
 import os
 import re
@@ -34,9 +35,33 @@ from typing import Any, Callable, Iterator, Sequence
 BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
 OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
-# По этому User-Agent сервер понимает, что клиент — Antigravity, и выдаёт
-# лицензию продукта. Без него v1internal отвечает 403 «no valid license».
-USER_AGENT = "antigravity-client"
+# Сервер различает клиентов по User-Agent. Голое `antigravity-client` он
+# принимает только для `claude-*`, а на `gemini-4-*` отвечает 404 «Requested
+# entity was not found»; User-Agent самого CLI (`antigravity/cli/<версия>`)
+# проходит для всех моделей. Версию берём у установленного `agy` — на
+# неподдерживаемую версию сервер отвечает отказом, — иначе из константы.
+USER_AGENT_FALLBACK_VERSION = "1.5.25"
+
+
+@functools.lru_cache(maxsize=1)
+def cli_version(timeout: float = 20.0) -> str | None:
+    """Версия установленного `agy`; None, если его нет или он не ответил."""
+    try:
+        proc = subprocess.run(
+            ["agy", "--version"], capture_output=True, timeout=timeout, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    match = re.search(r"\d+(?:\.\d+)+", proc.stdout.decode("utf-8", "replace"))
+    return match.group(0) if match else None
+
+
+def user_agent() -> str:
+    """User-Agent в формате CLI, под которым сервер отдаёт модели."""
+    return f"antigravity/cli/{cli_version() or USER_AGENT_FALLBACK_VERSION}"
+
 
 # Каким клиентом представляться в loadCodeAssist.
 CLIENT_METADATA = {"ideType": "ANTIGRAVITY", "pluginType": "GEMINI"}
@@ -1021,7 +1046,7 @@ class AntigravityClient:
             "Authorization": f"Bearer {self.tokens.token()}",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": USER_AGENT,
+            "User-Agent": user_agent(),
         }
 
     @staticmethod

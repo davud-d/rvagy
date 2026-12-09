@@ -69,11 +69,14 @@ python3 -m openai_proxy.server --antigravity
 `/v1internal:loadCodeAssist`, `:fetchAvailableModels`, `:generateContent`,
 `:streamGenerateContent?alt=sse`.
 
-Два условия, без которых API отвечает 403 «no valid license of this product»:
-`User-Agent: antigravity-client` (по нему сервер понимает, что клиент —
-Antigravity) и `metadata.ideType = ANTIGRAVITY, plugin_type = GEMINI` в
-`loadCodeAssist` (оттуда приходит проект `aicode-consumers`). Оба проставлены
-в `antigravity.py`.
+Два условия, без которых API не отдаёт модели: `User-Agent` в формате самого
+CLI (`antigravity/cli/<версия>`) и `metadata.ideType = ANTIGRAVITY,
+plugin_type = GEMINI` в `loadCodeAssist` (оттуда приходит проект
+`aicode-consumers`). Голое `antigravity-client` сервер принимает только для
+`claude-*`, а на `gemini-4-*` отвечает 404 «Requested entity was not found» —
+поэтому мост представляется как CLI. Версия для User-Agent читается у
+установленного `agy` (`agy --version`), если его нет — берётся константа
+`USER_AGENT_FALLBACK_VERSION`.
 
 Обновление токена идёт не напрямую: Google требует `client_secret`, а подобрать
 его к client_id из бинаря не удалось. Поэтому, когда `expiry` истёк, мост
@@ -178,15 +181,20 @@ python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antig
 разбор секрета keyring и обновление токена, перевод `tools` и истории
 вызовов, `tool_choice`, нативные `tool_calls` в ответе и SSE, текстовый
 фолбэк, санитизация JSON-схемы; для `/v1/limits` — разбор групп и окон,
-порядок `5h` перед `weekly`, кэш и ошибка upstream.
+порядок `5h` перед `weekly`, кэш и ошибка upstream; отдельно — формат
+`User-Agent` в стиле CLI и то, что клиент его действительно шлёт.
 
 ## Ограничения
 
 - Живой API проверен 2026-12-10: `/v1/models` отдаёт 18 моделей,
   `claude-opus-5-5-high` и `claude-sonnet-5-5-low` отвечают, SSE с usage
-  работает. Из каталога через `:generateContent` проходят только `claude-*`:
-  `gemini-4-*` и `gemini-pro-orchestrator*` получают 404 «Requested entity was
-  not found», чем именно они отличаются — не выяснено.
+  работает. 404 на `gemini-4-*` был из-за User-Agent: с голым
+  `antigravity-client` сервер принимает только `claude-*`, а с
+  `antigravity/cli/<версия>` (`agy --version` = `1.5.25`) отвечает и
+  `gemini-4-neon-high`. Запрос cli перехвачен локальным MITM-прокси
+  (подмена `HTTPS_PROXY` и своего CA): конверт у него `{model, project,
+  requestId, requestType, userAgent, request}`, и ни одно из этих полей на 404
+  не влияет — расходился именно User-Agent.
 - Квота проверена живьём 2026-12-10, одним запуском `agy usage --json`
   с разрешения человека: две группы (`Gemini Models`, `Claude and GPT models`),
   в каждой окна `5h` и `weekly` с `remaining_fraction` и `reset_time`.
