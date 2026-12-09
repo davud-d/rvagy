@@ -296,6 +296,76 @@ def parse_models(data: dict) -> list[ModelInfo]:
     return models
 
 
+# --- уровень мышления в id модели -----------------------------------------
+
+# Уровень зашит в id: `claude-opus-5-5-high`, `gemini-4-neon-xhigh`. Клиент
+# выбирает модель без суффикса, а уровень берётся из `reasoning_effort`
+# (по умолчанию `medium`), поэтому в /v1/models одна запись на модель, а не
+# запись на каждый уровень.
+EFFORT_SUFFIXES: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "medium"
+_LEVEL_IN_NAME = re.compile(
+    r"\s*\(\s*(?:low|medium|high|xhigh|max|extra high|thinking|minimal)\s*\)\s*$", re.I
+)
+
+
+def split_effort_suffix(model_id: str) -> tuple[str, str | None]:
+    """`claude-opus-5-5-high` -> (`claude-opus-5-5`, `high`); иначе (id, None)."""
+    base, _, suffix = model_id.rpartition("-")
+    if base and suffix in EFFORT_SUFFIXES:
+        return base, suffix
+    return model_id, None
+
+
+def base_model_id(model_id: str) -> str:
+    """id модели без уровня мышления."""
+    return split_effort_suffix(model_id)[0]
+
+
+def effort_suffix(effort: Any) -> str:
+    """`reasoning_effort` -> суффикс id; неизвестный уровень считается medium."""
+    if isinstance(effort, str) and effort in EFFORT_SUFFIXES:
+        return effort
+    return DEFAULT_EFFORT
+
+
+def resolve_model_id(model: str, effort: Any, available: Sequence[str]) -> str:
+    """Подставляет уровень мышления в id модели.
+
+    Точный id из каталога (клиент сам прислал `-high`) не трогаем. Иначе берём
+    `-<effort>`, при его отсутствии у аккаунта — `-medium`, затем любой
+    доступный уровень этой модели: набор уровней у аккаунтов разный.
+    Неизвестную модель возвращаем как есть, 404 решает вызывающий.
+    """
+    known = set(available)
+    base, suffix = split_effort_suffix(model)
+    if suffix and model in known:
+        return model
+    variants = [item for item in known if base_model_id(item) == base]
+    if not variants:
+        return model
+    wanted = f"{base}-{suffix or effort_suffix(effort)}"
+    if wanted in known:
+        return wanted
+    for level in (DEFAULT_EFFORT, *EFFORT_SUFFIXES):
+        candidate = f"{base}-{level}"
+        if candidate in known:
+            return candidate
+    return sorted(variants)[0]
+
+
+def collapse_models(models: Sequence[ModelInfo]) -> list[ModelInfo]:
+    """Каталог без уровней: один пункт на модель, уровень задаёт effort."""
+    collapsed: dict[str, ModelInfo] = {}
+    for model in models:
+        base = base_model_id(model.id)
+        if base in collapsed:
+            continue
+        name = _LEVEL_IN_NAME.sub("", model.display_name).strip() or base
+        collapsed[base] = ModelInfo(id=base, display_name=name, context_window=model.context_window)
+    return list(collapsed.values())
+
+
 # --- tools: OpenAI <-> Gemini ---------------------------------------------
 
 _SCHEMA_TYPES = {

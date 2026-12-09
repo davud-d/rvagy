@@ -16,12 +16,16 @@ from openai_proxy.antigravity import (
     AntigravityClient,
     AntigravityError,
     Credentials,
+    ModelInfo,
     TokenProvider,
+    collapse_models,
     extract_tool_calls,
     make_tool_call,
     parse_models,
     parse_stored,
+    resolve_model_id,
     sanitize_schema,
+    split_effort_suffix,
     to_gemini_request,
     tool_calls_from_text,
     usage_from,
@@ -52,6 +56,19 @@ def running(handler_class):
 
 CHAT = {"model": "gemini-4-hydrogen-medium",
         "messages": [{"role": "user", "content": "привет"}]}
+
+# Каталог upstream: уровень мышления зашит в id, у модели бывает несколько
+# вариантов, а есть и модели без уровней вовсе.
+CATALOG = {
+    "gemini-4-hydrogen-low": {"displayName": "Gemini 4 Hydrogen (Low)"},
+    "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen (Medium)"},
+    "gemini-4-hydrogen-high": {"displayName": "Gemini 4 Hydrogen (High)"},
+    "gemini-4-neon-high": {"displayName": "Gemini 4 Neon (High)"},
+    "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)"},
+    "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 (High)"},
+    "claude-opus-5-5-max": {"displayName": "Claude Opus 5.5 (Max)"},
+    "gemini-flash-latest": {"displayName": "Gemini Flash Latest"},
+}
 
 TOOLS = [
     {
@@ -95,10 +112,7 @@ class FakeCloudCode(BaseHTTPRequestHandler):
             return self._json(200, {"cloudaicompanionProject": "proj-42",
                                     "currentTier": {"name": "free"}})
         if path.endswith(":fetchAvailableModels"):
-            return self._json(200, {"models": {
-                "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen (Medium)"},
-                "claude-opus-5-5-max": {"displayName": "Claude Opus 5.5 (Max)"},
-            }})
+            return self._json(200, {"models": CATALOG})
         request = body.get("request") or {}
         if path.endswith(":generateContent"):
             if wants_text_tool(request):
@@ -193,9 +207,8 @@ class ClientTest(unittest.TestCase):
         with running(FakeCloudCode) as (base, _):
             client = AntigravityClient(FakeTokens(), base=base)
             models = client.models()
-        self.assertEqual([model.id for model in models],
-                         ["gemini-4-hydrogen-medium", "claude-opus-5-5-max"])
-        self.assertEqual(models[0].display_name, "Gemini 4 Hydrogen (Medium)")
+        self.assertEqual([model.id for model in models], list(CATALOG))
+        self.assertEqual(models[0].display_name, "Gemini 4 Hydrogen (Low)")
         paths = [call["path"] for call in FakeCloudCode.calls]
         self.assertTrue(paths[0].endswith(":loadCodeAssist"))
         self.assertEqual(FakeCloudCode.calls[1]["body"]["project"], "proj-42")
@@ -256,7 +269,7 @@ class ClientTest(unittest.TestCase):
         with running(Expiring) as (base, _):
             client = AntigravityClient(tokens, base=base, project="proj-42")
             models = client.models()
-        self.assertEqual(len(models), 2)
+        self.assertEqual(len(models), len(CATALOG))
         self.assertEqual(tokens.invalidations, 1)
 
     def test_http_error_carries_status_and_message(self):
@@ -304,17 +317,26 @@ class ProxyTest(unittest.TestCase):
             return exc.code, dict(exc.headers), exc.read()
 
     def test_models_endpoint_lists_upstream_catalog(self):
-        status, headers, body = self.request("/v1/models")
+        status, _, body = self.request("/v1/models")
         self.assertEqual(status, 200)
         payload = json.loads(body)
         ids = [item["id"] for item in payload["data"]]
-        self.assertEqual(ids, ["gemini-4-hydrogen-medium", "claude-opus-5-5-max"])
-        self.assertEqual(payload["data"][0]["display_name"], "Gemini 4 Hydrogen (Medium)")
+        self.assertEqual(
+            ids,
+            ["gemini-4-hydrogen", "gemini-4-neon", "claude-opus-5-5", "gemini-flash-latest"],
+        )
+        self.assertEqual(payload["data"][0]["display_name"], "Gemini 4 Hydrogen")
+        self.assertEqual(payload["data"][2]["display_name"], "Claude Opus 5.5")
 
     def test_single_model_and_unknown_model(self):
-        status, _, body = self.request("/v1/models/gemini-4-hydrogen-medium")
+        status, _, body = self.request("/v1/models/gemini-4-hydrogen")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["display_name"], "Gemini 4 Hydrogen (Medium)")
+        self.assertEqual(json.loads(body)["display_name"], "Gemini 4 Hydrogen")
+
+        # id с уровнем тоже отвечает, но запись отдаётся без уровня
+        status, _, body = self.request("/v1/models/gemini-4-hydrogen-high")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["id"], "gemini-4-hydrogen")
 
         status, _, body = self.request("/v1/models/nope")
         self.assertEqual(status, 404)
@@ -333,6 +355,55 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(usage["total_tokens"], 19)
         self.assertEqual(usage["completion_tokens_details"]["reasoning_tokens"], 3)
         self.assertEqual(headers["openai-model"], "gemini-4-hydrogen-medium")
+
+    def chat(self, model, **extra):
+        body = {"model": model, "messages": [{"role": "user", "content": "привет"}], **extra}
+        status, _, raw = self.request("/v1/chat/completions", body, method="POST")
+        return status, json.loads(raw)
+
+    def sent_model(self) -> str:
+        return FakeCloudCode.calls[-1]["body"]["model"]
+
+    def test_effort_picks_level_in_model_id(self):
+        status, payload = self.chat("claude-opus-5-5", reasoning_effort="high")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["model"], "claude-opus-5-5-high")
+        self.assertEqual(self.sent_model(), "claude-opus-5-5-high")
+
+    def test_effort_defaults_to_medium(self):
+        status, payload = self.chat("gemini-4-hydrogen")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["model"], "gemini-4-hydrogen-medium")
+        self.assertEqual(self.sent_model(), "gemini-4-hydrogen-medium")
+
+    def test_xhigh_level(self):
+        status, _ = self.chat("gemini-4-neon", reasoning_effort="xhigh")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.sent_model(), "gemini-4-neon-xhigh")
+
+    def test_explicit_suffix_wins_over_effort(self):
+        status, _ = self.chat("claude-opus-5-5-max", reasoning_effort="low")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.sent_model(), "claude-opus-5-5-max")
+
+    def test_missing_level_falls_back(self):
+        # уровня low в каталоге нет — берём ближайший доступный
+        status, _ = self.chat("claude-opus-5-5", reasoning_effort="low")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.sent_model(), "claude-opus-5-5-high")
+
+    def test_unknown_model_rejected(self):
+        status, payload = self.chat("nope")
+        self.assertEqual(status, 404)
+        self.assertEqual(payload["error"]["code"], "model_not_found")
+
+    def test_streaming_resolves_level(self):
+        body = dict(CHAT, model="gemini-4-hydrogen", reasoning_effort="high", stream=True)
+        status, headers, raw = self.request("/v1/chat/completions", body, method="POST")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["openai-model"], "gemini-4-hydrogen-high")
+        first = json.loads(raw.decode().splitlines()[0][len("data: ") :])
+        self.assertEqual(first["model"], "gemini-4-hydrogen-high")
 
     def test_streaming_sse_and_usage_chunk(self):
         body = dict(CHAT, stream=True, stream_options={"include_usage": True})
@@ -600,6 +671,42 @@ class ParsingTest(unittest.TestCase):
     def test_empty_messages_rejected(self):
         with self.assertRaises(AntigravityError):
             to_gemini_request({"model": "m", "messages": []})
+
+    def test_split_effort_suffix(self):
+        self.assertEqual(split_effort_suffix("claude-opus-5-5-high"), ("claude-opus-5-5", "high"))
+        self.assertEqual(split_effort_suffix("gemini-4-neon-xhigh"), ("gemini-4-neon", "xhigh"))
+        self.assertEqual(split_effort_suffix("gemini-flash-latest"), ("gemini-flash-latest", None))
+
+    def test_resolve_model_id_uses_effort(self):
+        available = ["claude-opus-5-5-high", "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"]
+        self.assertEqual(
+            resolve_model_id("claude-opus-5-5", "high", available), "claude-opus-5-5-high"
+        )
+        self.assertEqual(
+            resolve_model_id("gemini-4-hydrogen", None, available), "gemini-4-hydrogen-medium"
+        )
+        # xhigh у этой модели нет — откатываемся на medium
+        self.assertEqual(
+            resolve_model_id("gemini-4-hydrogen", "xhigh", available), "gemini-4-hydrogen-medium"
+        )
+        # клиент задал уровень сам — не переопределяем
+        self.assertEqual(
+            resolve_model_id("gemini-4-hydrogen-low", "high", available), "gemini-4-hydrogen-low"
+        )
+        self.assertEqual(resolve_model_id("nope", "high", available), "nope")
+
+    def test_collapse_models_keeps_one_entry_per_model(self):
+        collapsed = collapse_models(
+            [
+                ModelInfo("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+                ModelInfo("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+                ModelInfo("claude-opus-5-5-max", "Claude Opus 5.5 (Max)"),
+            ]
+        )
+        self.assertEqual([item.id for item in collapsed], ["gemini-4-hydrogen", "claude-opus-5-5"])
+        self.assertEqual(
+            [item.display_name for item in collapsed], ["Gemini 4 Hydrogen", "Claude Opus 5.5"]
+        )
 
     def test_sanitize_schema_drops_unsupported_keys(self):
         schema = sanitize_schema(

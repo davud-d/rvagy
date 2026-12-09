@@ -34,12 +34,15 @@ try:  # обычный запуск: python3 -m openai_proxy.server
         AntigravityError,
         ModelInfo,
         TokenProvider,
+        base_model_id,
         candidate_finish,
+        collapse_models,
         content_text,
         extract_tool_calls,
         load_credentials,
         make_tool_call,
         requested_tool_names,
+        resolve_model_id,
         response_text,
         to_gemini_request,
         tool_calls_from_text,
@@ -52,12 +55,15 @@ except ImportError:  # запуск файлом: python3 openai_proxy/server.py
         AntigravityError,
         ModelInfo,
         TokenProvider,
+        base_model_id,
         candidate_finish,
+        collapse_models,
         content_text,
         extract_tool_calls,
         load_credentials,
         make_tool_call,
         requested_tool_names,
+        resolve_model_id,
         response_text,
         to_gemini_request,
         tool_calls_from_text,
@@ -283,8 +289,25 @@ class AntigravityBackend:
                     raise  # первый запрос не удался — честной ошибки достаточно
             return self._models
 
-    def complete(self, body: dict) -> dict:
+    def listing(self) -> list[ModelInfo]:
+        """Каталог для /v1/models: без уровней, их задаёт reasoning_effort."""
+        return collapse_models(self.models())
+
+    def resolve(self, body: dict) -> str:
+        """id модели с уровнем мышления из `reasoning_effort`."""
         model = require_model(body)
+        known = [item.id for item in self.models()]
+        resolved = resolve_model_id(model, body.get("reasoning_effort"), known)
+        if resolved not in known:
+            raise AntigravityError(
+                f"The model `{model}` does not exist or you do not have access to it.",
+                status=404,
+                code="model_not_found",
+            )
+        return resolved
+
+    def complete(self, body: dict) -> dict:
+        model = self.resolve(body)
         payload = self.client.generate(model, to_gemini_request(body))
         text, reasoning = response_text(payload)
         calls = extract_tool_calls(payload)
@@ -315,7 +338,7 @@ class AntigravityBackend:
         }
 
     def stream(self, body: dict) -> Iterator[dict]:
-        model = require_model(body)
+        model = self.resolve(body)
         finish = "stop"
         usage: dict | None = None
         calls_seen = False
@@ -620,7 +643,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _antigravity_models(self, backend: "AntigravityBackend") -> None:
         try:
-            models = backend.models()
+            models = backend.listing()
         except AntigravityError as exc:
             return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
         data = [
@@ -637,11 +660,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _antigravity_model(self, backend: "AntigravityBackend", model_id: str) -> None:
         try:
-            models = backend.models()
+            models = backend.listing()
         except AntigravityError as exc:
             return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
+        # id с уровнем (`gemini-4-hydrogen-high`) тоже отвечает: в каталоге
+        # модель одна, уровень выбирается через reasoning_effort.
+        wanted = base_model_id(model_id)
         for model in models:
-            if model.id == model_id:
+            if model.id == wanted:
                 return self._send_json(
                     200,
                     {
@@ -681,7 +707,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
         headers = {
             "x-request-id": request_id,
-            "openai-model": str(body.get("model") or ""),
+            "openai-model": str(payload.get("model") or body.get("model") or ""),
             "openai-organization": MOCK_ORG,
             "openai-processing-ms": str(int((time.perf_counter() - started) * 1000)),
         }
@@ -690,9 +716,12 @@ class Handler(BaseHTTPRequestHandler):
     def _antigravity_stream(self, backend: "AntigravityBackend", body: dict, request_id: str) -> None:
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
         tool_index = 0
+        try:
+            model = backend.resolve(body)
+        except AntigravityError as exc:
+            return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
         chunk_id = "chatcmpl-" + uuid.uuid4().hex[:24]
         created = int(time.time())
-        model = str(body.get("model") or "")
         base = {"id": chunk_id, "object": "chat.completion.chunk", "created": created, "model": model}
 
         def emit(payload: dict) -> None:

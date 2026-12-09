@@ -79,9 +79,15 @@ Antigravity) и `metadata.ideType = ANTIGRAVITY, plugin_type = GEMINI` в
 запускает `agy models` — тот штатно обновляет токен в keyring — и перечитывает
 запись.
 
-- `/v1/models` — живой каталог из `fetchAvailableModels`, с `display_name`
-  и кэшем на 5 минут. Если токен или сеть недоступны, отдаётся ошибка, а не
+- `/v1/models` — живой каталог из `fetchAvailableModels` с кэшем на 5 минут:
+  все доступные аккаунту модели, по одной записи на модель, `display_name`
+  без уровня. Если токен или сеть недоступны, отдаётся ошибка, а не
   выдуманный список.
+- id модели в запросе пишется без уровня (`claude-opus-5-5`,
+  `gemini-4-neon`): уровень мышления (`-low`, `-medium`, `-high`, `-xhigh`,
+  `-max`) подставляется из `reasoning_effort`, по умолчанию `medium`. Если
+  такого уровня у аккаунта нет, берётся ближайший доступный; id с готовым
+  суффиксом принимается как есть. Неизвестная модель — 404 `model_not_found`.
 - `/v1/chat/completions` — обычный ответ или SSE при `"stream": true`;
   «мысли» модели уходят в `reasoning_content`, usage собирается из
   `usageMetadata` (включая `thoughtsTokenCount` -> `reasoning_tokens`).
@@ -150,8 +156,9 @@ python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antig
   работает. Из каталога через `:generateContent` проходят только `claude-*`:
   `gemini-4-*` и `gemini-pro-orchestrator*` получают 404 «Requested entity was
   not found», чем именно они отличаются — не выяснено.
-- `reasoning_effort` в режиме Antigravity не переводится: уровень мышления
-  зашит в id модели (`-low`, `-medium`, `-high`).
+- `reasoning_effort` уходит не отдельным полем, а суффиксом id модели
+  (`-low`…`-max`, по умолчанию `medium`); значения вне этого набора
+  (`minimal`, `false`) считаются `medium`.
 - Изображения и `/v1/responses` не поддержаны; из `tools` переводятся только
   `function`, остальные типы получают 400.
 - Режим `mock` считает токены приблизительно: токенизатора в зависимостях нет.
