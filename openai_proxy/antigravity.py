@@ -366,6 +366,103 @@ def collapse_models(models: Sequence[ModelInfo]) -> list[ModelInfo]:
     return list(collapsed.values())
 
 
+# --- квоты ------------------------------------------------------------------
+
+# `agy usage --json` отдаёт квоту уже сгруппированной: группы моделей
+# ("Gemini Models", "Claude and GPT models"), в каждой — окна с
+# `remaining_fraction` и `reset_time`. Сам `v1internal:retrieveUserQuota`
+# отдаёт плоские `buckets` без окон, поэтому группировку берём у CLI: она
+# меняется вместе с сервером и конфигом аккаунта, а не с нами.
+WINDOW_ORDER: tuple[str, ...] = ("5h", "weekly")
+
+
+def _percent(fraction: float) -> float:
+    return round(fraction * 100, 2)
+
+
+def normalize_limits(data: dict) -> dict:
+    """`agy usage --json` -> понятный ответ для /v1/limits.
+
+    Внутри группы окна идут от короткого к длинному (`5h`, `weekly`); у каждого
+    видно, сколько осталось, сколько уже израсходовано и когда обнулится.
+    """
+    command = data.get("command") if isinstance(data, dict) else None
+    payload = command.get("data") if isinstance(command, dict) else None
+    groups_raw = payload.get("groups") if isinstance(payload, dict) else None
+
+    groups: list[dict] = []
+    for group in groups_raw or []:
+        if not isinstance(group, dict):
+            continue
+        windows: list[dict] = []
+        for bucket in group.get("buckets") or []:
+            if not isinstance(bucket, dict):
+                continue
+            fraction = bucket.get("remaining_fraction")
+            if not isinstance(fraction, (int, float)):
+                continue  # не окно квоты (например, кредиты) — не выдумываем
+            fraction = min(1.0, max(0.0, float(fraction)))
+            window = str(bucket.get("window") or "")
+            windows.append(
+                {
+                    "window": window,
+                    "name": str(bucket.get("name") or ""),
+                    "remaining": round(fraction, 6),
+                    "remaining_percent": _percent(fraction),
+                    "used_percent": _percent(1.0 - fraction),
+                    "reset_at": bucket.get("reset_time"),
+                    "description": str(bucket.get("description") or ""),
+                }
+            )
+        windows.sort(
+            key=lambda item: WINDOW_ORDER.index(item["window"])
+            if item["window"] in WINDOW_ORDER
+            else len(WINDOW_ORDER)
+        )
+        groups.append(
+            {
+                "name": str(group.get("name") or ""),
+                "models": str(group.get("description") or ""),
+                "windows": windows,
+            }
+        )
+
+    result: dict[str, Any] = {
+        "object": "limits",
+        "status": str(data.get("status") or "") if isinstance(data, dict) else "",
+        "groups": groups,
+    }
+    if isinstance(payload, dict) and isinstance(payload.get("description"), str):
+        result["note"] = payload["description"]
+    return result
+
+
+def load_limits(timeout: float = 120.0) -> dict:
+    """Квота аккаунта: `agy usage --json`, разобранный и приведённый в порядок."""
+    try:
+        proc = subprocess.run(
+            ["agy", "usage", "--json"], capture_output=True, timeout=timeout, check=False
+        )
+    except FileNotFoundError as exc:
+        raise AntigravityError("нет `agy` — квоту взять неоткуда") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise AntigravityError("`agy usage` не ответил за отведённое время") from exc
+    if proc.returncode != 0:
+        message = proc.stderr.decode("utf-8", "replace").strip()[:300]
+        raise AntigravityError(message or f"`agy usage` вернул код {proc.returncode}", status=502)
+    try:
+        data = json.loads(proc.stdout)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise AntigravityError("`agy usage --json` вернул не JSON", status=502) from exc
+    if not isinstance(data, dict):
+        raise AntigravityError("`agy usage --json` вернул не объект", status=502)
+    status = str(data.get("status") or "").upper()
+    if status not in {"", "SUCCESS"}:
+        detail = str(data.get("response") or "").strip()
+        raise AntigravityError(detail or f"`agy usage` статус {status}", status=502)
+    return normalize_limits(data)
+
+
 # --- tools: OpenAI <-> Gemini ---------------------------------------------
 
 _SCHEMA_TYPES = {
@@ -965,6 +1062,10 @@ class AntigravityClient:
         if not models:
             raise AntigravityError("upstream вернул пустой каталог моделей", status=502)
         return models
+
+    def limits(self) -> dict:
+        """Квота аккаунта в понятном виде (группы -> окна 5h/weekly)."""
+        return load_limits()
 
     def generate(self, model: str, request: dict) -> dict:
         payload = self._scoped({"model": model, "request": request})

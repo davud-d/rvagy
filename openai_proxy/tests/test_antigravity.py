@@ -21,6 +21,7 @@ from openai_proxy.antigravity import (
     collapse_models,
     extract_tool_calls,
     make_tool_call,
+    normalize_limits,
     parse_models,
     parse_stored,
     resolve_model_id,
@@ -642,6 +643,162 @@ class ToolTranslationTest(unittest.TestCase):
         request = to_gemini_request({"model": "m", "messages": [{"role": "user", "content": "x"}]})
         self.assertNotIn("tools", request)
         self.assertNotIn("toolConfig", request)
+
+
+# Форма ответа `agy usage --json` (2026-12-10), значения урезаны.
+LIMITS_PAYLOAD = {
+    "conversation_id": "",
+    "status": "SUCCESS",
+    "response": "Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-16T16:59:13Z\n",
+    "command": {
+        "name": "usage",
+        "data": {
+            "description": "Within each group, models share a weekly limit and a 5-hour limit.",
+            "groups": [
+                {
+                    "name": "Gemini Models",
+                    "description": "Models within this group: Gemini 4 Neon, Gemini 4 Hydrogen",
+                    "buckets": [
+                        {
+                            "id": "gemini-weekly",
+                            "name": "Weekly Limit Remaining",
+                            "description": "You have used some of your weekly limit, it will fully refresh in 6 days.",
+                            "window": "weekly",
+                            "remaining_fraction": 0.9996923804283142,
+                            "reset_time": "2026-12-16T16:59:13Z",
+                        },
+                        {
+                            "id": "gemini-5h",
+                            "name": "Five Hour Limit Remaining",
+                            "description": "You have used some of your 5-hour limit, it will fully refresh in 2 hours.",
+                            "window": "5h",
+                            "remaining_fraction": 0.9987697601318359,
+                            "reset_time": "2026-12-09T21:59:13Z",
+                        },
+                    ],
+                },
+                {
+                    "name": "Claude and GPT models",
+                    "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+                    "buckets": [
+                        {
+                            "id": "3p-5h",
+                            "name": "Five Hour Limit Remaining",
+                            "window": "5h",
+                            "remaining_fraction": 0.8812974095344543,
+                            "reset_time": "2026-12-09T23:31:40Z",
+                        },
+                        {
+                            "id": "3p-weekly",
+                            "name": "Weekly Limit Remaining",
+                            "window": "weekly",
+                            "remaining_fraction": 0.9406487345695496,
+                            "reset_time": "2026-12-16T18:31:40Z",
+                        },
+                    ],
+                },
+            ],
+        },
+    },
+}
+
+
+class FakeLimitsClient:
+    """Клиент без сети: отдаёт заранее собранную квоту."""
+
+    def __init__(self, result=None, error=None):
+        self.result = result
+        self.error = error
+        self.calls = 0
+
+    def limits(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+class LimitsTest(unittest.TestCase):
+    def test_normalize_limits_orders_windows(self):
+        limits = normalize_limits(LIMITS_PAYLOAD)
+        self.assertEqual(limits["object"], "limits")
+        self.assertEqual(limits["status"], "SUCCESS")
+        self.assertEqual(
+            [group["name"] for group in limits["groups"]],
+            ["Gemini Models", "Claude and GPT models"],
+        )
+        first = limits["groups"][0]
+        self.assertEqual([window["window"] for window in first["windows"]], ["5h", "weekly"])
+        five = first["windows"][0]
+        self.assertEqual(five["remaining_percent"], 99.88)
+        self.assertEqual(five["used_percent"], 0.12)
+        self.assertEqual(five["reset_at"], "2026-12-09T21:59:13Z")
+        weekly = first["windows"][1]
+        self.assertEqual(weekly["remaining_percent"], 99.97)
+        self.assertEqual(weekly["used_percent"], 0.03)
+        self.assertEqual(
+            [window["window"] for window in limits["groups"][1]["windows"]], ["5h", "weekly"]
+        )
+        self.assertEqual(limits["groups"][1]["windows"][0]["used_percent"], 11.87)
+        self.assertIn("note", limits)
+
+    def test_normalize_limits_skips_entries_without_fraction(self):
+        payload = {
+            "status": "SUCCESS",
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Group",
+                            "buckets": [
+                                {"name": "credits", "remaining_amount": 10},
+                                {"window": "5h", "name": "Five Hour", "remaining_fraction": 1.0},
+                            ],
+                        }
+                    ]
+                }
+            },
+        }
+        windows = normalize_limits(payload)["groups"][0]["windows"]
+        self.assertEqual([window["window"] for window in windows], ["5h"])
+
+    def test_normalize_limits_handles_empty_payload(self):
+        limits = normalize_limits({"status": "SUCCESS"})
+        self.assertEqual(limits["groups"], [])
+
+
+class LimitsEndpointTest(unittest.TestCase):
+    def serve(self, client):
+        server = make_server(
+            "127.0.0.1", 0, Config(antigravity=True, antigravity_client=client)
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def test_limits_endpoint_returns_groups_and_caches(self):
+        client = FakeLimitsClient(result=normalize_limits(LIMITS_PAYLOAD))
+        base = self.serve(client)
+        with urllib.request.urlopen(base + "/v1/limits", timeout=10) as response:
+            self.assertEqual(response.status, 200)
+            payload = json.loads(response.read())
+        self.assertEqual(payload["object"], "limits")
+        self.assertEqual(payload["groups"][0]["windows"][0]["window"], "5h")
+        # второй запрос в пределах TTL не запускает `agy` заново
+        with urllib.request.urlopen(base + "/v1/limits", timeout=10) as response:
+            json.loads(response.read())
+        self.assertEqual(client.calls, 1)
+
+    def test_limits_endpoint_reports_upstream_error(self):
+        client = FakeLimitsClient(error=AntigravityError("quota unavailable", status=503))
+        base = self.serve(client)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(base + "/v1/limits", timeout=10)
+        self.assertEqual(ctx.exception.code, 503)
+        body = json.loads(ctx.exception.read())
+        self.assertEqual(body["error"]["code"], "upstream_error")
 
 
 class ParsingTest(unittest.TestCase):

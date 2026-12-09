@@ -23,6 +23,7 @@ python3 -m openai_proxy.server --port 8787
 | `GET /v1/models` | список моделей в формате OpenAI |
 | `GET /v1/models/{id}` | одна модель или 404 `model_not_found` |
 | `POST /v1/chat/completions` | ответ, стриминг, usage, лимиты |
+| `GET /v1/limits` | квота аккаунта: группы моделей, окна 5h и weekly (режим `--antigravity`) |
 | `GET /mock/limits` | счётчики лимитов (не часть OpenAI API) |
 | `GET /healthz` | режим и версия |
 
@@ -103,6 +104,33 @@ Antigravity) и `metadata.ideType = ANTIGRAVITY, plugin_type = GEMINI` в
   переводится в нативные `tool_calls`; посторонний JSON не трогается.
   `tool_choice` (`none`/`required`/конкретная функция) становится
   `toolConfig.functionCallingConfig`.
+- `/v1/limits` — квота аккаунта в понятном порядке: группы моделей
+  (`Gemini Models`, `Claude and GPT models`), в каждой окна `5h` и `weekly`
+  от короткого к длинному, у каждого — `remaining_percent`, `used_percent`
+  и `reset_at`. Данные берутся из `agy usage --json` (та же запись keyring,
+  что и у чата): серверный `retrieveUserQuota` отдаёт плоские buckets без
+  окон, а группировку знает сам CLI. Ответ кэшируется на 60 секунд.
+
+```json
+{
+  "object": "limits",
+  "status": "SUCCESS",
+  "groups": [
+    {
+      "name": "Claude and GPT models",
+      "models": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+      "windows": [
+        {"window": "5h", "name": "Five Hour Limit Remaining", "remaining": 0.881297,
+         "remaining_percent": 88.13, "used_percent": 11.87,
+         "reset_at": "2026-12-09T23:31:40Z"},
+        {"window": "weekly", "name": "Weekly Limit Remaining", "remaining": 0.940649,
+         "remaining_percent": 94.06, "used_percent": 5.94,
+         "reset_at": "2026-12-16T18:31:40Z"}
+      ]
+    }
+  ]
+}
+```
 
 Токен можно подложить файлом (`--token-file`) или переменной `$AGY_TOKEN`,
 формат тот же, что в keyring. Значение токена нигде не печатается.
@@ -147,7 +175,8 @@ python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antig
 перевод `messages` в `contents`, сборка usage, SSE-поток, повтор при 401,
 разбор секрета keyring и обновление токена, перевод `tools` и истории
 вызовов, `tool_choice`, нативные `tool_calls` в ответе и SSE, текстовый
-фолбэк, санитизация JSON-схемы.
+фолбэк, санитизация JSON-схемы; для `/v1/limits` — разбор групп и окон,
+порядок `5h` перед `weekly`, кэш и ошибка upstream.
 
 ## Ограничения
 
@@ -156,6 +185,12 @@ python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antig
   работает. Из каталога через `:generateContent` проходят только `claude-*`:
   `gemini-4-*` и `gemini-pro-orchestrator*` получают 404 «Requested entity was
   not found», чем именно они отличаются — не выяснено.
+- Квота проверена живьём 2026-12-10, одним запуском `agy usage --json`
+  с разрешения человека: две группы (`Gemini Models`, `Claude and GPT models`),
+  в каждой окна `5h` и `weekly` с `remaining_fraction` и `reset_time`.
+  `/v1/limits` переставляет окна в порядок `5h` → `weekly` и считает
+  `used_percent`; сырые `buckets` из `v1internal:retrieveUserQuota` окон
+  не содержат, поэтому группировка берётся у CLI.
 - `reasoning_effort` уходит не отдельным полем, а суффиксом id модели
   (`-low`…`-max`, по умолчанию `medium`); значения вне этого набора
   (`minimal`, `false`) считаются `medium`.

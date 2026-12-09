@@ -269,12 +269,17 @@ class AntigravityBackend:
     """Переводит OpenAI-запросы в v1internal и обратно."""
 
     MODEL_TTL_SECONDS = 300.0
+    # `agy usage` — это отдельный запуск CLI и сетевой запрос, поэтому квоту
+    # подержим недолго общей: чаще минуты смотреть её смысла нет.
+    LIMITS_TTL_SECONDS = 60.0
 
     def __init__(self, client: AntigravityClient) -> None:
         self.client = client
         self._lock = threading.Lock()
         self._models: list[ModelInfo] = []
         self._models_at = 0.0
+        self._limits: dict | None = None
+        self._limits_at = 0.0
 
     def models(self) -> list[ModelInfo]:
         with self._lock:
@@ -288,6 +293,20 @@ class AntigravityBackend:
                 if not self._models:
                     raise  # первый запрос не удался — честной ошибки достаточно
             return self._models
+
+    def limits(self) -> dict:
+        """Квота аккаунта: группы моделей, в каждой окна 5h и weekly."""
+        with self._lock:
+            fresh = (
+                self._limits is not None
+                and (time.monotonic() - self._limits_at) < self.LIMITS_TTL_SECONDS
+            )
+            if fresh:
+                return self._limits
+            fetched = self.client.limits()
+            self._limits = fetched
+            self._limits_at = time.monotonic()
+            return fetched
 
     def listing(self) -> list[ModelInfo]:
         """Каталог для /v1/models: без уровней, их задаёт reasoning_effort."""
@@ -578,6 +597,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         backend = self.antigravity
         if backend is not None:
+            if path == "/v1/limits":
+                return self._antigravity_limits(backend)
             if path == "/v1/models":
                 return self._antigravity_models(backend)
             if path.startswith("/v1/models/"):
@@ -640,6 +661,13 @@ class Handler(BaseHTTPRequestHandler):
         self._handle_chat(started, request_id)
 
     # -- antigravity --
+
+    def _antigravity_limits(self, backend: "AntigravityBackend") -> None:
+        try:
+            limits = backend.limits()
+        except AntigravityError as exc:
+            return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
+        self._send_json(200, limits)
 
     def _antigravity_models(self, backend: "AntigravityBackend") -> None:
         try:
