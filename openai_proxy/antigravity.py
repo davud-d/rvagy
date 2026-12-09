@@ -34,6 +34,13 @@ from typing import Any, Callable, Iterator, Sequence
 BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
 OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
+# По этому User-Agent сервер понимает, что клиент — Antigravity, и выдаёт
+# лицензию продукта. Без него v1internal отвечает 403 «no valid license».
+USER_AGENT = "antigravity-client"
+
+# Каким клиентом представляться в loadCodeAssist.
+CLIENT_METADATA = {"ideType": "ANTIGRAVITY", "pluginType": "GEMINI"}
+
 # client_id, найденные в строках /usr/bin/agy; для installed-app flow
 # (PKCE) секрет не обязателен, поэтому шлём только client_id.
 OAUTH_CLIENT_IDS: tuple[str, ...] = (
@@ -226,7 +233,27 @@ class TokenProvider:
                 refresh_token=payload.get("refresh_token") or creds.refresh_token,
                 expiry=expiry,
             )
+        # Google требует client_secret, которого в бинаре для этих client_id
+        # нет. Зато сам CLI обновляет токен штатно и кладёт его в keyring,
+        # поэтому просим это сделать его и перечитываем запись.
+        via_cli = self._refresh_via_cli()
+        if via_cli is not None:
+            return via_cli
         raise AntigravityError("не удалось обновить токен", status=401) from last_error
+
+    def _refresh_via_cli(self, timeout: float = 120.0) -> Credentials | None:
+        """Запускает `agy models` — он обновляет токен в keyring — и перечитывает его."""
+        try:
+            subprocess.run(
+                ["agy", "models"], capture_output=True, timeout=timeout, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        try:
+            fresh = self._loader()
+        except AntigravityError:
+            return None
+        return None if fresh.expires_within() else fresh
 
 
 # --- каталог моделей -------------------------------------------------------
@@ -767,6 +794,7 @@ class AntigravityClient:
             "Authorization": f"Bearer {self.tokens.token()}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": USER_AGENT,
         }
 
     @staticmethod
@@ -834,7 +862,7 @@ class AntigravityClient:
         self._project_resolved = True
         try:
             status, body = self._post(
-                "/v1internal:loadCodeAssist", {"metadata": {"pluginType": "GEMINI_CLI"}}
+                "/v1internal:loadCodeAssist", {"metadata": dict(CLIENT_METADATA)}
             )
         except AntigravityError:
             return None

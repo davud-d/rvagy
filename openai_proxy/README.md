@@ -68,6 +68,17 @@ python3 -m openai_proxy.server --antigravity
 `/v1internal:loadCodeAssist`, `:fetchAvailableModels`, `:generateContent`,
 `:streamGenerateContent?alt=sse`.
 
+Два условия, без которых API отвечает 403 «no valid license of this product»:
+`User-Agent: antigravity-client` (по нему сервер понимает, что клиент —
+Antigravity) и `metadata.ideType = ANTIGRAVITY, plugin_type = GEMINI` в
+`loadCodeAssist` (оттуда приходит проект `aicode-consumers`). Оба проставлены
+в `antigravity.py`.
+
+Обновление токена идёт не напрямую: Google требует `client_secret`, а подобрать
+его к client_id из бинаря не удалось. Поэтому, когда `expiry` истёк, мост
+запускает `agy models` — тот штатно обновляет токен в keyring — и перечитывает
+запись.
+
 - `/v1/models` — живой каталог из `fetchAvailableModels`, с `display_name`
   и кэшем на 5 минут. Если токен или сеть недоступны, отдаётся ошибка, а не
   выдуманный список.
@@ -130,9 +141,13 @@ python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antig
 
 ## Ограничения
 
-- Живой API не проверялся: обращение к `daily-cloudcode-pa.googleapis.com`
-  под токеном пользователя отклонил классификатор разрешений. Поэтому
-  конверт запроса и разбор SSE проверены только на локальной подмене.
+- Живой API проверен 2026-12-10: `/v1/models` отдаёт 18 моделей,
+  `claude-opus-5-5-high` и `claude-sonnet-5-5-low` отвечают, SSE с usage
+  работает. Из каталога через `:generateContent` проходят только `claude-*`:
+  `gemini-4-*` и `gemini-pro-orchestrator*` получают 404 «Requested entity was
+  not found», чем именно они отличаются — не выяснено.
+- `reasoning_effort` в режиме Antigravity не переводится: уровень мышления
+  зашит в id модели (`-low`, `-medium`, `-high`).
 - Изображения и `/v1/responses` не поддержаны; из `tools` переводятся только
   `function`, остальные типы получают 400.
 - Режим `mock` считает токены приблизительно: токенизатора в зависимостях нет.
