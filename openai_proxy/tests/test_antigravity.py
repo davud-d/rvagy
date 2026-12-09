@@ -21,7 +21,9 @@ from openai_proxy.antigravity import (
     collapse_models,
     extract_tool_calls,
     make_tool_call,
+    merge_models,
     normalize_limits,
+    parse_cli_models,
     parse_models,
     parse_stored,
     resolve_model_id,
@@ -799,6 +801,68 @@ class LimitsEndpointTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 503)
         body = json.loads(ctx.exception.read())
         self.assertEqual(body["error"]["code"], "upstream_error")
+
+
+class FakeCatalogClient:
+    """Клиент без сети: отдаёт заранее собранный каталог моделей."""
+
+    def __init__(self, models):
+        self._models = models
+        self.calls = 0
+
+    def models(self):
+        self.calls += 1
+        return list(self._models)
+
+
+class CliModelsTest(unittest.TestCase):
+    def test_parse_cli_models_reads_tab_lines(self):
+        text = (
+            "Fetching available models...\n"
+            "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+            "gemini-4-neon-low\tGemini 4 Neon (Low)\n"
+            "\n"
+            "not a model line\n"
+        )
+        models = parse_cli_models(text)
+        self.assertEqual([model.id for model in models], ["gemini-4-neon-high", "gemini-4-neon-low"])
+        self.assertEqual(models[0].display_name, "Gemini 4 Neon (High)")
+
+    def test_merge_models_keeps_live_entry_and_appends_cli_only(self):
+        live = [ModelInfo("claude-opus-5-5-high", "Claude Opus 5.5 (High)")]
+        cli = [
+            ModelInfo("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            ModelInfo("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+        ]
+        merged = merge_models(live, cli)
+        self.assertEqual([model.id for model in merged], ["claude-opus-5-5-high", "gemini-4-neon-high"])
+
+
+class ModelsEndpointMergeTest(unittest.TestCase):
+    """`/v1/models` показывает и серверный каталог, и список самого CLI."""
+
+    def serve(self, client, cli_models):
+        config = Config(antigravity=True, antigravity_client=client, cli_models=cli_models)
+        server = make_server("127.0.0.1", 0, config)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def test_cli_models_fill_gaps_in_live_catalog(self):
+        client = FakeCatalogClient([ModelInfo("claude-opus-5-5-high", "Claude Opus 5.5 (High)")])
+        cli = [ModelInfo("gemini-4-neon-high", "Gemini 4 Neon (High)")]
+        base = self.serve(client, lambda: cli)
+        with urllib.request.urlopen(base + "/v1/models", timeout=10) as response:
+            self.assertEqual(response.status, 200)
+            payload = json.loads(response.read())
+        self.assertEqual([item["id"] for item in payload["data"]], ["claude-opus-5-5", "gemini-4-neon"])
+        self.assertEqual(payload["data"][1]["display_name"], "Gemini 4 Neon")
+
+        with urllib.request.urlopen(base + "/v1/models", timeout=10) as response:
+            json.loads(response.read())
+        self.assertEqual(client.calls, 1)  # второй запрос — из кэша
 
 
 class ParsingTest(unittest.TestCase):

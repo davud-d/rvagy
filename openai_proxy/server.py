@@ -39,8 +39,10 @@ try:  # обычный запуск: python3 -m openai_proxy.server
         collapse_models,
         content_text,
         extract_tool_calls,
+        load_cli_models,
         load_credentials,
         make_tool_call,
+        merge_models,
         requested_tool_names,
         resolve_model_id,
         response_text,
@@ -60,8 +62,10 @@ except ImportError:  # запуск файлом: python3 openai_proxy/server.py
         collapse_models,
         content_text,
         extract_tool_calls,
+        load_cli_models,
         load_credentials,
         make_tool_call,
+        merge_models,
         requested_tool_names,
         resolve_model_id,
         response_text,
@@ -122,6 +126,8 @@ class Config:
     antigravity_client: Any = None
     project: str | None = None
     token_file: str | None = None
+    # Чем дополнять живой каталог моделей. None — только `fetchAvailableModels`.
+    cli_models: Any = None
 
 
 class Window:
@@ -273,8 +279,12 @@ class AntigravityBackend:
     # подержим недолго общей: чаще минуты смотреть её смысла нет.
     LIMITS_TTL_SECONDS = 60.0
 
-    def __init__(self, client: AntigravityClient) -> None:
+    def __init__(self, client: AntigravityClient, cli_models: Any = None) -> None:
         self.client = client
+        # Серверный каталог не содержит моделей, которые аккаунту выключили,
+        # а CLI их всё равно предлагает (`gemini-4-neon-*` и т.п.), поэтому
+        # /v1/models склеивает оба списка. None — CLI не трогаем.
+        self._cli_models = cli_models
         self._lock = threading.Lock()
         self._models: list[ModelInfo] = []
         self._models_at = 0.0
@@ -287,11 +297,14 @@ class AntigravityBackend:
             if fresh:
                 return self._models
             try:
-                self._models = self.client.models()
-                self._models_at = time.monotonic()
+                live = self.client.models()
             except AntigravityError:
                 if not self._models:
                     raise  # первый запрос не удался — честной ошибки достаточно
+                return self._models
+            extra = self._cli_models() if self._cli_models is not None else []
+            self._models = merge_models(live, extra)
+            self._models_at = time.monotonic()
             return self._models
 
     def limits(self) -> dict:
@@ -1137,9 +1150,13 @@ def make_server(host: str, port: int, config: Config) -> ThreadingHTTPServer:
     server.daemon_threads = True
     server.state = State(config)  # type: ignore[attr-defined]
     if config.antigravity_client is not None:
-        server.antigravity = AntigravityBackend(config.antigravity_client)  # type: ignore[attr-defined]
+        server.antigravity = AntigravityBackend(  # type: ignore[attr-defined]
+            config.antigravity_client, cli_models=config.cli_models
+        )
     elif config.antigravity:
-        server.antigravity = AntigravityBackend(build_antigravity_client(config))  # type: ignore[attr-defined]
+        server.antigravity = AntigravityBackend(  # type: ignore[attr-defined]
+            build_antigravity_client(config), cli_models=config.cli_models
+        )
     else:
         server.antigravity = None  # type: ignore[attr-defined]
     return server
@@ -1192,6 +1209,8 @@ def main(argv: list[str] | None = None) -> int:
         antigravity_base=args.antigravity_base,
         project=args.project,
         token_file=args.token_file,
+        # В живом режиме /v1/models дополняется списком самого CLI.
+        cli_models=load_cli_models if args.antigravity else None,
     )
     server = make_server(args.host, args.port, config)
     host, port = server.server_address[:2]

@@ -366,6 +366,60 @@ def collapse_models(models: Sequence[ModelInfo]) -> list[ModelInfo]:
     return list(collapsed.values())
 
 
+# --- каталог, который показывает сам CLI ------------------------------------
+
+# Серверный `fetchAvailableModels` отдаёт только те модели, что включены
+# аккаунту: у аккаунта бывают выключены целые семейства (`gemini-4-neon-*`,
+# `gemini-4-carbon-*`), хотя CLI их всё равно предлагает. `agy models` —
+# собственный список выбора модели, поэтому /v1/models склеивает оба источника.
+# Модели не выдумываются: только то, что реально пришло от сервера или CLI.
+
+
+def parse_cli_models(text: str) -> list[ModelInfo]:
+    """Вывод `agy models` (`id<TAB>display`) -> каталог."""
+    models: list[ModelInfo] = []
+    for line in text.splitlines():
+        model_id, tab, name = line.partition("\t")
+        model_id = model_id.strip()
+        if not tab or not model_id or " " in model_id:
+            continue
+        models.append(ModelInfo(id=model_id, display_name=name.strip() or model_id))
+    return models
+
+
+def load_cli_models(timeout: float = 60.0) -> list[ModelInfo]:
+    """`agy models` — список моделей, который видит сам CLI.
+
+    Запуск может не удаться (нет `agy`, нет сети, протух токен); тогда список
+    пустой, и остаётся live-каталог. Подставлять вместо него догадки незачем.
+    """
+    try:
+        proc = subprocess.run(
+            ["agy", "models"],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+            env=_secret_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    return parse_cli_models(proc.stdout.decode("utf-8", "replace"))
+
+
+def merge_models(primary: Sequence[ModelInfo], extra: Sequence[ModelInfo]) -> list[ModelInfo]:
+    """`primary` задаёт порядок и описание, `extra` добавляет недостающие id."""
+    merged = list(primary)
+    seen = {model.id for model in merged}
+    for model in extra:
+        if model.id in seen:
+            continue
+        seen.add(model.id)
+        merged.append(model)
+    return merged
+
+
 # --- квоты ------------------------------------------------------------------
 
 # `agy usage --json` отдаёт квоту уже сгруппированной: группы моделей
