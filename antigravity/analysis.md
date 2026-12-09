@@ -110,6 +110,26 @@ explicitly blocked by policy`, `Antivirus check failed`.
 Тир и «thinking level» — отдельные поля (`MODEL_TIER_FLASH_LITE`,
 `THINKING_LEVEL_MEDIUM`, `thinking_budget`).
 
+## Квоты и лимиты
+
+Методы в proto `google.internal.cloud.code.v1internal.PredictionService`:
+
+- `POST /v1internal:retrieveUserQuota` — запрос `RetrieveUserQuotaRequest{project}`,
+  ответ `RetrieveUserQuotaResponse{buckets:[{remainingAmount, remainingFraction,
+  resetTime, tokenType, modelId}]}`; `TokenType` = `TOKEN_TYPE_UNSPECIFIED`,
+  `REQUESTS`, `WTUS`.
+- `POST /v1internal:retrieveUserQuotaSummary` — сводка `QuotaSummary`, включая
+  банковские сбросы (`resetId`, `displayLabel`, `expireTime`, `claimable`,
+  `remainingCount`, `bucketIds`).
+- `POST /v1internal:claimBankedQuotaReset` — забрать банковский сброс.
+- `POST /v1internal:fetchAvailableModels` — у записей моделей бывает `quotaInfo`
+  (`remainingFraction`, `resetTime`) из `exa.codeium_common_pb.QuotaInfo`.
+- `POST /v1internal:loadCodeAssist` — тир: `currentTier`, `paidTier`,
+  `allowedTiers`, `ineligibleTiers`.
+
+Штатный путь без curl: `agy usage --json` (`--output-format text|json|stream-json`),
+внутри — `quota_manager.doRefreshQuota`. Живьём ответы квоты не запрашивались.
+
 ## Системные инструкции
 
 Собраны клиентом из Go-шаблонов (`template__system_prompts__guidelines`,
