@@ -36,9 +36,13 @@ try:  # обычный запуск: python3 -m openai_proxy.server
         TokenProvider,
         candidate_finish,
         content_text,
+        extract_tool_calls,
         load_credentials,
+        make_tool_call,
+        requested_tool_names,
         response_text,
         to_gemini_request,
+        tool_calls_from_text,
         usage_from,
     )
 except ImportError:  # запуск файлом: python3 openai_proxy/server.py
@@ -50,9 +54,13 @@ except ImportError:  # запуск файлом: python3 openai_proxy/server.py
         TokenProvider,
         candidate_finish,
         content_text,
+        extract_tool_calls,
         load_credentials,
+        make_tool_call,
+        requested_tool_names,
         response_text,
         to_gemini_request,
+        tool_calls_from_text,
         usage_from,
     )
 
@@ -279,9 +287,15 @@ class AntigravityBackend:
         model = require_model(body)
         payload = self.client.generate(model, to_gemini_request(body))
         text, reasoning = response_text(payload)
-        message: dict[str, Any] = {"role": "assistant", "content": text}
+        calls = extract_tool_calls(payload)
+        if not calls:
+            calls, text = fallback_tool_calls(body, text)
+        content: Any = text if text else (None if calls else "")
+        message: dict[str, Any] = {"role": "assistant", "content": content}
         if reasoning:
             message["reasoning_content"] = reasoning
+        if calls:
+            message["tool_calls"] = [make_tool_call(call) for call in calls]
         usage = usage_from(payload) or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         return {
             "id": "chatcmpl-" + uuid.uuid4().hex[:24],
@@ -292,7 +306,7 @@ class AntigravityBackend:
                 {
                     "index": 0,
                     "message": message,
-                    "finish_reason": candidate_finish(payload) or "stop",
+                    "finish_reason": "tool_calls" if calls else candidate_finish(payload) or "stop",
                     "logprobs": None,
                 }
             ],
@@ -304,18 +318,50 @@ class AntigravityBackend:
         model = require_model(body)
         finish = "stop"
         usage: dict | None = None
+        calls_seen = False
+        # С tools текст придерживается до конца потока: иначе текстовый вызов
+        # нельзя перевести в нативный, не отдав клиенту уже отправленный JSON.
+        buffering = bool(requested_tool_names(body))
+        buffer: list[str] = []
+
         for payload in self.client.stream(model, to_gemini_request(body)):
             text, reasoning = response_text(payload)
             if reasoning:
                 yield {"reasoning": reasoning}
             if text:
-                yield {"text": text}
+                if buffering:
+                    buffer.append(text)
+                    if sum(len(piece) for piece in buffer) >= TOOL_CALL_BUFFER_CHARS:
+                        buffering = False
+                        yield {"text": "".join(buffer)}
+                        buffer.clear()
+                else:
+                    yield {"text": text}
+            calls = extract_tool_calls(payload)
+            if calls:
+                calls_seen = True
+                yield {"tool_calls": [make_tool_call(call) for call in calls]}
             reason = candidate_finish(payload)
             if reason:
                 finish = reason
             current = usage_from(payload)
             if current:
                 usage = current
+
+        pending = "".join(buffer)
+        if pending:
+            if calls_seen:
+                calls, rest = [], pending
+            else:
+                calls, rest = fallback_tool_calls(body, pending)
+            if calls:
+                calls_seen = True
+                yield {"tool_calls": [make_tool_call(call) for call in calls]}
+            if rest:
+                yield {"text": rest}
+
+        if calls_seen:
+            finish = "tool_calls"
         yield {"finish": finish, "usage": usage}
 
 
@@ -330,9 +376,39 @@ def require_model(body: dict) -> str:
         )
     if (body.get("n") or 1) != 1:
         raise AntigravityError("'n' other than 1 не поддержан", status=400, code="unsupported_value")
-    if body.get("tools"):
-        raise AntigravityError("tools пока не переводятся в v1internal", status=400, code="unsupported_value")
+    tools = body.get("tools")
+    if tools is not None:
+        if not isinstance(tools, list):
+            raise AntigravityError("'tools' must be an array", status=400, code="invalid_value")
+        for tool in tools:
+            if not isinstance(tool, dict) or tool.get("type") != "function":
+                raise AntigravityError(
+                    "переводятся только tools типа 'function'", status=400, code="unsupported_value"
+                )
+            function = tool.get("function")
+            name = function.get("name") if isinstance(function, dict) else None
+            if not isinstance(name, str) or not name:
+                raise AntigravityError(
+                    "у каждого tool должно быть function.name", status=400, code="invalid_value"
+                )
     return model
+
+
+TOOL_CALL_BUFFER_CHARS = 2000
+
+
+def fallback_tool_calls(body: dict, text: str) -> tuple[list[dict], str]:
+    """Если модель написала вызов текстом — переводим его в нативные tool_calls."""
+    if not text:
+        return [], text
+    names = requested_tool_names(body)
+    if not names:
+        return [], text
+    if body.get("tool_choice") == "none":
+        return [], text
+    if isinstance(body.get("response_format"), dict):
+        return [], text
+    return tool_calls_from_text(text, names)
 
 
 def build_antigravity_client(config: "Config") -> AntigravityClient:
@@ -613,6 +689,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _antigravity_stream(self, backend: "AntigravityBackend", body: dict, request_id: str) -> None:
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
+        tool_index = 0
         chunk_id = "chatcmpl-" + uuid.uuid4().hex[:24]
         created = int(time.time())
         model = str(body.get("model") or "")
@@ -658,6 +735,26 @@ class Handler(BaseHTTPRequestHandler):
                             **base,
                             "choices": [
                                 {"index": 0, "delta": {"content": event["text"]}, "finish_reason": None}
+                            ],
+                        }
+                    )
+                if "tool_calls" in event:
+                    deltas = []
+                    for call in event["tool_calls"]:
+                        deltas.append(
+                            {
+                                "index": tool_index,
+                                "id": call["id"],
+                                "type": "function",
+                                "function": call["function"],
+                            }
+                        )
+                        tool_index += 1
+                    emit(
+                        {
+                            **base,
+                            "choices": [
+                                {"index": 0, "delta": {"tool_calls": deltas}, "finish_reason": None}
                             ],
                         }
                     )

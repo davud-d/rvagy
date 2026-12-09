@@ -17,12 +17,16 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator, Sequence
@@ -41,9 +45,6 @@ OAUTH_CLIENT_IDS: tuple[str, ...] = (
 KEYRING_SERVICE = "gemini"
 KEYRING_USER = "antigravity"
 REFRESH_LEEWAY_SECONDS = 120
-
-def display_name_for(model_id: str) -> str:
-    return model_id
 
 
 FINISH_REASONS = {
@@ -268,8 +269,215 @@ def parse_models(data: dict) -> list[ModelInfo]:
     return models
 
 
-def starter_models() -> list[ModelInfo]:
-    return [ModelInfo(id=model_id, display_name=display_name_for(model_id)) for model_id in STARTER_MODEL_IDS]
+# --- tools: OpenAI <-> Gemini ---------------------------------------------
+
+_SCHEMA_TYPES = {
+    "string": "STRING",
+    "number": "NUMBER",
+    "integer": "INTEGER",
+    "boolean": "BOOLEAN",
+    "array": "ARRAY",
+    "object": "OBJECT",
+}
+
+
+def sanitize_schema(schema: Any) -> dict:
+    """JSON Schema из OpenAI -> Schema, которую принимает GenerateContent.
+
+    Gemini знает только часть полей: `additionalProperties`, `default`,
+    `$defs` и прочие ключи отбрасываются, а типы пишутся заглавными.
+    """
+    if not isinstance(schema, dict):
+        return {"type": "OBJECT"}
+    out: dict[str, Any] = {}
+    kind = schema.get("type")
+    nullable = False
+    if isinstance(kind, list):
+        nullable = any(item == "null" for item in kind)
+        kinds = [item for item in kind if isinstance(item, str) and item != "null"]
+        kind = kinds[0] if kinds else None
+    if isinstance(kind, str) and kind in _SCHEMA_TYPES:
+        out["type"] = _SCHEMA_TYPES[kind]
+    elif isinstance(schema.get("properties"), dict):
+        out["type"] = "OBJECT"
+    if nullable:
+        out["nullable"] = True
+    description = schema.get("description")
+    if isinstance(description, str) and description:
+        out["description"] = description
+    if isinstance(schema.get("format"), str):
+        out["format"] = schema["format"]
+    enum = schema.get("enum")
+    if isinstance(enum, list):
+        values = [str(item) for item in enum if isinstance(item, (str, int, float, bool))]
+        if values:
+            out["enum"] = values
+            out.setdefault("type", "STRING")
+    required = schema.get("required")
+    if isinstance(required, list):
+        names = [str(item) for item in required if isinstance(item, str)]
+        if names:
+            out["required"] = names
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        out["properties"] = {str(name): sanitize_schema(value) for name, value in properties.items()}
+    items = schema.get("items")
+    if isinstance(items, dict):
+        out["items"] = sanitize_schema(items)
+    variants = schema.get("anyOf") or schema.get("oneOf")
+    if isinstance(variants, list):
+        cleaned = [sanitize_schema(item) for item in variants if isinstance(item, dict)]
+        if cleaned:
+            out["anyOf"] = cleaned
+    if "type" not in out and "anyOf" not in out:
+        out["type"] = "OBJECT" if "properties" in out else "STRING"
+    return out
+
+
+def to_gemini_function(tool: Any) -> dict | None:
+    """Один OpenAI tool -> FunctionDeclaration; не-function отбрасывается."""
+    if not isinstance(tool, dict) or tool.get("type") != "function":
+        return None
+    function = tool.get("function")
+    if not isinstance(function, dict):
+        return None
+    name = function.get("name")
+    if not isinstance(name, str) or not name:
+        return None
+    declaration: dict[str, Any] = {"name": name}
+    description = function.get("description")
+    if isinstance(description, str) and description:
+        declaration["description"] = description
+    declaration["parameters"] = sanitize_schema(function.get("parameters"))
+    return declaration
+
+
+def tool_declarations(tools: Any) -> list[dict]:
+    declarations: list[dict] = []
+    if not isinstance(tools, list):
+        return declarations
+    for tool in tools:
+        declaration = to_gemini_function(tool)
+        if declaration is not None:
+            declarations.append(declaration)
+    return declarations
+
+
+def requested_tool_names(body: dict) -> set[str]:
+    return {declaration["name"] for declaration in tool_declarations(body.get("tools"))}
+
+
+def to_gemini_tool_config(body: dict) -> dict | None:
+    """tool_choice OpenAI -> toolConfig.functionCallingConfig."""
+    if not tool_declarations(body.get("tools")):
+        return None
+    choice = body.get("tool_choice")
+    config: dict[str, Any] = {"mode": "AUTO"}
+    if choice == "none":
+        config["mode"] = "NONE"
+    elif choice == "required":
+        config["mode"] = "ANY"
+    elif isinstance(choice, dict):
+        function = choice.get("function")
+        name = function.get("name") if isinstance(function, dict) else None
+        if isinstance(name, str) and name:
+            config["mode"] = "ANY"
+            config["allowedFunctionNames"] = [name]
+    return {"functionCallingConfig": config}
+
+
+def _encode_call_id(signature: str | None) -> str:
+    """OpenAI id вызова.
+
+    Gemini для thinking-моделей требует вернуть thoughtSignature следующего
+    запроса, поэтому подпись едет внутри id: клиент возвращает id как есть.
+    """
+    if not signature:
+        return f"call_{uuid.uuid4().hex[:24]}"
+    token = base64.urlsafe_b64encode(signature.encode()).decode().rstrip("=")
+    return f"call_sig_{token}.{uuid.uuid4().hex[:12]}"
+
+
+def _decode_call_id(call_id: Any) -> str | None:
+    prefix = "call_sig_"
+    if not isinstance(call_id, str) or not call_id.startswith(prefix):
+        return None
+    token, _, _suffix = call_id[len(prefix) :].partition(".")
+    if not token:
+        return None
+    padding = "=" * (-len(token) % 4)
+    try:
+        return base64.urlsafe_b64decode(token + padding).decode()
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+
+
+def _json_object(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+def _arguments_object(arguments: Any) -> dict:
+    if isinstance(arguments, dict):
+        return arguments
+    if isinstance(arguments, str) and arguments.strip():
+        parsed = _json_object(arguments)
+        if isinstance(parsed, dict):
+            return parsed
+        return {"input": arguments}
+    return {}
+
+
+def _tool_response(content: Any) -> dict:
+    """Тело functionResponse: Gemini ждёт объект, а не строку."""
+    text = content_text(content)
+    stripped = text.strip()
+    parsed = _json_object(stripped) if stripped else None
+    if isinstance(parsed, dict):
+        return parsed or {"output": ""}
+    if parsed is not None:
+        return {"output": parsed}
+    return {"output": text}
+
+
+def _append_parts(contents: list[dict], role: str, parts: list[dict]) -> None:
+    if not parts:
+        return
+    if contents and contents[-1]["role"] == role:
+        contents[-1]["parts"].extend(parts)
+    else:
+        contents.append({"role": role, "parts": parts})
+
+
+def _assistant_parts(message: dict, call_names: dict[str, str]) -> list[dict]:
+    parts: list[dict] = []
+    text = content_text(message.get("content"))
+    if text:
+        parts.append({"text": text})
+    for call in message.get("tool_calls") or []:
+        if not isinstance(call, dict):
+            continue
+        function = call.get("function")
+        if not isinstance(function, dict):
+            continue
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        call_id = str(call.get("id") or "")
+        if call_id:
+            call_names[call_id] = name
+        payload: dict[str, Any] = {"name": name}
+        arguments = _arguments_object(function.get("arguments"))
+        if arguments:
+            payload["args"] = arguments
+        part: dict[str, Any] = {"functionCall": payload}
+        signature = _decode_call_id(call_id)
+        if signature:
+            part["thoughtSignature"] = signature
+        parts.append(part)
+    return parts
 
 
 # --- перевод OpenAI -> Gemini ---------------------------------------------
@@ -292,27 +500,60 @@ def content_text(content: Any) -> str:
 
 
 def to_gemini_request(body: dict) -> dict:
-    """OpenAI chat.completions -> GenerateContentRequest."""
+    """OpenAI chat.completions -> GenerateContentRequest.
+
+    `tools` становятся `functionDeclarations`, история с `tool_calls` и
+    `role: "tool"` — парами `functionCall` / `functionResponse`.
+    """
     contents: list[dict] = []
     system: list[str] = []
+    call_names: dict[str, str] = {}
+
     for message in body.get("messages") or []:
         if not isinstance(message, dict):
             continue
         role = message.get("role")
-        text = content_text(message.get("content"))
         if role == "system":
+            text = content_text(message.get("content"))
             if text:
                 system.append(text)
             continue
-        if not text:
+        if role == "tool":
+            call_id = str(message.get("tool_call_id") or "")
+            name = call_names.get(call_id) or message.get("name") or "tool"
+            _append_parts(
+                contents,
+                "user",
+                [
+                    {
+                        "functionResponse": {
+                            "name": str(name),
+                            "response": _tool_response(message.get("content")),
+                        }
+                    }
+                ],
+            )
             continue
-        contents.append({"role": "model" if role == "assistant" else "user", "parts": [{"text": text}]})
+        if role == "assistant":
+            _append_parts(contents, "model", _assistant_parts(message, call_names))
+            continue
+        text = content_text(message.get("content"))
+        if text:
+            _append_parts(contents, "user", [{"text": text}])
+
     if not contents:
         raise AntigravityError("'messages' не содержат ни одного сообщения", status=400, code="invalid_value")
 
     request: dict[str, Any] = {"contents": contents}
     if system:
         request["systemInstruction"] = {"parts": [{"text": "\n\n".join(system)}]}
+
+    declarations = tool_declarations(body.get("tools"))
+    if declarations:
+        request["tools"] = [{"functionDeclarations": declarations}]
+        tool_config = to_gemini_tool_config(body)
+        if tool_config:
+            request["toolConfig"] = tool_config
 
     generation: dict[str, Any] = {}
     for source, target in (("temperature", "temperature"), ("top_p", "topP")):
@@ -336,7 +577,7 @@ def to_gemini_request(body: dict) -> dict:
             generation["responseMimeType"] = "application/json"
         schema = (response_format.get("json_schema") or {}).get("schema")
         if kind == "json_schema" and isinstance(schema, dict):
-            generation["responseSchema"] = schema
+            generation["responseSchema"] = sanitize_schema(schema)
     if generation:
         request["generationConfig"] = generation
     return request
@@ -358,6 +599,117 @@ def response_text(payload: dict) -> tuple[str, str]:
                 continue
             (reasoning if part.get("thought") else text).append(piece)
     return "".join(text), "".join(reasoning)
+
+
+def extract_tool_calls(payload: dict) -> list[dict]:
+    """functionCall-части ответа: [{"name", "arguments", "signature"}]."""
+    calls: list[dict] = []
+    for candidate in payload.get("candidates") or []:
+        if not isinstance(candidate, dict):
+            continue
+        parts = (candidate.get("content") or {}).get("parts") or []
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            call = part.get("functionCall")
+            if not isinstance(call, dict):
+                continue
+            name = call.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            args = call.get("args")
+            if isinstance(args, str):
+                arguments = args
+            elif args is None:
+                arguments = "{}"
+            else:
+                arguments = json.dumps(args, ensure_ascii=False)
+            signature = part.get("thoughtSignature")
+            calls.append(
+                {
+                    "name": name,
+                    "arguments": arguments,
+                    "signature": signature if isinstance(signature, str) else None,
+                }
+            )
+    return calls
+
+
+def make_tool_call(call: dict) -> dict:
+    """Внутренний вызов -> элемент tool_calls в формате OpenAI."""
+    return {
+        "id": _encode_call_id(call.get("signature")),
+        "type": "function",
+        "function": {"name": call["name"], "arguments": call["arguments"]},
+    }
+
+
+_TAG_PATTERN = re.compile(r"<(?P<tag>tool_use|tool_call|function_call)>(?P<body>.*?)</(?P=tag)>", re.S)
+_FENCE_PATTERN = re.compile(r"```(?:json)?\s*(?P<body>.+?)```", re.S)
+
+
+def _calls_from_payload(data: Any, allowed: set[str]) -> list[dict]:
+    items = data if isinstance(data, list) else [data]
+    calls: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if isinstance(name, dict):
+            name = name.get("name")
+        if not isinstance(name, str):
+            name = item.get("tool") if isinstance(item.get("tool"), str) else None
+        if not isinstance(name, str) or name not in allowed:
+            continue
+        arguments: Any = None
+        for key in ("input", "arguments", "parameters", "args"):
+            if key in item:
+                arguments = item[key]
+                break
+        if isinstance(arguments, str):
+            serialized = arguments
+        elif arguments is None:
+            serialized = "{}"
+        else:
+            serialized = json.dumps(arguments, ensure_ascii=False)
+        calls.append({"name": name, "arguments": serialized, "signature": None})
+    return calls
+
+
+def tool_calls_from_text(text: str, allowed: set[str]) -> tuple[list[dict], str]:
+    """Вызовы, написанные текстом, -> нативные tool_calls.
+
+    Понимает `<tool_use>`/`<tool_call>`/`<function_call>`, ```json-блоки и
+    ответ целиком в виде JSON. Посторонний JSON не трогается: имя функции
+    должно совпасть с тем, что клиент действительно прислал в `tools`.
+    """
+    if not isinstance(text, str) or not text.strip() or not allowed:
+        return [], text
+
+    calls: list[dict] = []
+    rest = text
+    for match in _TAG_PATTERN.finditer(text):
+        found = _calls_from_payload(_json_object(match.group("body").strip()), allowed)
+        if found:
+            calls.extend(found)
+            rest = rest.replace(match.group(0), "")
+
+    if not calls:
+        for match in _FENCE_PATTERN.finditer(rest):
+            found = _calls_from_payload(_json_object(match.group("body").strip()), allowed)
+            if found:
+                calls.extend(found)
+                rest = rest.replace(match.group(0), "")
+
+    if not calls:
+        found = _calls_from_payload(_json_object(rest.strip()), allowed)
+        if found:
+            calls.extend(found)
+            rest = ""
+
+    if not calls:
+        return [], text
+    return calls, rest.strip()
 
 
 def candidate_finish(payload: dict) -> str | None:

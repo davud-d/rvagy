@@ -17,9 +17,13 @@ from openai_proxy.antigravity import (
     AntigravityError,
     Credentials,
     TokenProvider,
+    extract_tool_calls,
+    make_tool_call,
     parse_models,
     parse_stored,
+    sanitize_schema,
     to_gemini_request,
+    tool_calls_from_text,
     usage_from,
 )
 from openai_proxy.server import Config, make_server
@@ -49,6 +53,26 @@ def running(handler_class):
 CHAT = {"model": "gemini-4-hydrogen-medium",
         "messages": [{"role": "user", "content": "привет"}]}
 
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Погода в городе",
+            "parameters": {
+                "type": "object",
+                "properties": {"city": {"type": "string", "description": "город"}},
+                "required": ["city"],
+                "additionalProperties": False,
+            },
+        },
+    }
+]
+
+
+def wants_text_tool(request: dict) -> bool:
+    return "TEXT_TOOL" in json.dumps(request, ensure_ascii=False)
+
 
 class FakeCloudCode(BaseHTTPRequestHandler):
     """Подменяет v1internal: тот же конверт, что у настоящего API."""
@@ -75,7 +99,23 @@ class FakeCloudCode(BaseHTTPRequestHandler):
                 "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen (Medium)"},
                 "claude-opus-5-5-max": {"displayName": "Claude Opus 5.5 (Max)"},
             }})
+        request = body.get("request") or {}
         if path.endswith(":generateContent"):
+            if wants_text_tool(request):
+                text = '<tool_use>{"name": "get_weather", "input": {"city": "Bishkek"}}</tool_use>'
+                return self._json(200, {
+                    "candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 4,
+                                      "totalTokenCount": 13},
+                })
+            if request.get("tools"):
+                return self._json(200, {
+                    "candidates": [{"content": {"parts": [{"functionCall": {
+                        "name": "get_weather", "args": {"city": "Bishkek"}}}]},
+                        "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 3,
+                                      "totalTokenCount": 12},
+                })
             return self._json(200, {
                 "candidates": [{"content": {"parts": [{"text": "привет"}, {"text": "!"}]},
                                 "finishReason": "STOP"}],
@@ -83,7 +123,7 @@ class FakeCloudCode(BaseHTTPRequestHandler):
                                   "thoughtsTokenCount": 3, "totalTokenCount": 19},
             })
         if path.endswith(":streamGenerateContent"):
-            return self._sse()
+            return self._sse(request)
         return self._json(404, {"error": {"message": "unknown method", "code": 404}})
 
     def _json(self, status, payload):
@@ -94,17 +134,35 @@ class FakeCloudCode(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _sse(self):
-        events = [
-            {"response": {"candidates": [{"content": {"parts": [{"text": "при"}]}}],
-                          "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 1,
-                                            "totalTokenCount": 12}}},
-            {"response": {"candidates": [{"content": {"parts": [{"text": "вет"}]}}]}},
-            {"response": {"candidates": [{"content": {"parts": [{"text": "!"}]},
-                                          "finishReason": "STOP"}],
-                          "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 3,
-                                            "thoughtsTokenCount": 2, "totalTokenCount": 16}}},
-        ]
+    def _sse(self, request=None):
+        request = request or {}
+        if wants_text_tool(request):
+            text = '<tool_use>{"name": "get_weather", "input": {"city": "Bishkek"}}</tool_use>'
+            events = [
+                {"response": {"candidates": [{"content": {"parts": [{"text": text}]},
+                                              "finishReason": "STOP"}],
+                              "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 4,
+                                                "totalTokenCount": 13}}},
+            ]
+        elif request.get("tools"):
+            events = [
+                {"response": {"candidates": [{"content": {"parts": [{"functionCall": {
+                    "name": "get_weather", "args": {"city": "Bishkek"}}}]},
+                    "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 2,
+                                      "totalTokenCount": 11}}},
+            ]
+        else:
+            events = [
+                {"response": {"candidates": [{"content": {"parts": [{"text": "при"}]}}],
+                              "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 1,
+                                                "totalTokenCount": 12}}},
+                {"response": {"candidates": [{"content": {"parts": [{"text": "вет"}]}}]}},
+                {"response": {"candidates": [{"content": {"parts": [{"text": "!"}]},
+                                              "finishReason": "STOP"}],
+                              "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 3,
+                                                "thoughtsTokenCount": 2, "totalTokenCount": 16}}},
+            ]
         body = b"".join(
             b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\n\n" for event in events
         ) + b"data: [DONE]\n\n"
@@ -301,8 +359,96 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(events[-2]["choices"][0]["finish_reason"], "stop")
         self.assertEqual(events[-1]["usage"]["total_tokens"], 16)
 
-    def test_tools_are_rejected_explicitly(self):
-        body = dict(CHAT, tools=[{"type": "function", "function": {"name": "x"}}])
+    def test_native_tool_call_round_trip(self):
+        body = dict(CHAT, tools=TOOLS, tool_choice="auto")
+        status, _, raw = self.request("/v1/chat/completions", body, method="POST")
+        self.assertEqual(status, 200)
+        choice = json.loads(raw)["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        self.assertIsNone(choice["message"]["content"])
+        call = choice["message"]["tool_calls"][0]
+        self.assertEqual(call["type"], "function")
+        self.assertEqual(call["function"]["name"], "get_weather")
+        self.assertEqual(json.loads(call["function"]["arguments"]), {"city": "Bishkek"})
+
+        sent = FakeCloudCode.calls[-1]["body"]["request"]
+        declaration = sent["tools"][0]["functionDeclarations"][0]
+        self.assertEqual(declaration["name"], "get_weather")
+        self.assertEqual(declaration["parameters"]["properties"]["city"]["type"], "STRING")
+        self.assertNotIn("additionalProperties", declaration["parameters"])
+        self.assertEqual(sent["toolConfig"]["functionCallingConfig"]["mode"], "AUTO")
+
+    def test_text_tool_call_becomes_native(self):
+        body = dict(CHAT, messages=[{"role": "user", "content": "TEXT_TOOL: погода?"}], tools=TOOLS)
+        status, _, raw = self.request("/v1/chat/completions", body, method="POST")
+        self.assertEqual(status, 200)
+        choice = json.loads(raw)["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        call = choice["message"]["tool_calls"][0]
+        self.assertEqual(call["function"]["name"], "get_weather")
+        self.assertEqual(json.loads(call["function"]["arguments"]), {"city": "Bishkek"})
+
+    def test_streaming_tool_calls(self):
+        body = dict(CHAT, tools=TOOLS, stream=True)
+        status, _, raw = self.request("/v1/chat/completions", body, method="POST")
+        self.assertEqual(status, 200)
+        events = []
+        for line in raw.decode().splitlines():
+            if not line.startswith("data: "):
+                continue
+            data = line[len("data: ") :]
+            if data == "[DONE]":
+                break
+            events.append(json.loads(data))
+        deltas = [
+            call
+            for event in events
+            for choice in event.get("choices") or []
+            for call in (choice.get("delta") or {}).get("tool_calls") or []
+        ]
+        self.assertEqual(len(deltas), 1)
+        self.assertEqual(deltas[0]["type"], "function")
+        self.assertEqual(deltas[0]["function"]["name"], "get_weather")
+        self.assertEqual(json.loads(deltas[0]["function"]["arguments"]), {"city": "Bishkek"})
+        finishes = [
+            choice.get("finish_reason")
+            for event in events
+            for choice in event.get("choices") or []
+            if choice.get("finish_reason")
+        ]
+        self.assertEqual(finishes, ["tool_calls"])
+
+    def test_streaming_text_tool_call_becomes_native(self):
+        body = dict(
+            CHAT,
+            messages=[{"role": "user", "content": "TEXT_TOOL: погода?"}],
+            tools=TOOLS,
+            stream=True,
+        )
+        status, _, raw = self.request("/v1/chat/completions", body, method="POST")
+        self.assertEqual(status, 200)
+        events = [
+            json.loads(line[len("data: ") :])
+            for line in raw.decode().splitlines()
+            if line.startswith("data: ") and line[len("data: ") :] != "[DONE]"
+        ]
+        deltas = [
+            call
+            for event in events
+            for choice in event.get("choices") or []
+            for call in (choice.get("delta") or {}).get("tool_calls") or []
+        ]
+        self.assertEqual(len(deltas), 1)
+        self.assertEqual(deltas[0]["function"]["name"], "get_weather")
+        text = "".join(
+            (choice.get("delta") or {}).get("content", "")
+            for event in events
+            for choice in event.get("choices") or []
+        )
+        self.assertEqual(text, "")
+
+    def test_unknown_tool_type_rejected(self):
+        body = dict(CHAT, tools=[{"type": "web_search"}])
         status, _, raw = self.request("/v1/chat/completions", body, method="POST")
         self.assertEqual(status, 400)
         self.assertEqual(json.loads(raw)["error"]["code"], "unsupported_value")
@@ -310,12 +456,13 @@ class ProxyTest(unittest.TestCase):
 
 class TokenTest(unittest.TestCase):
     def test_parse_nested_secret(self):
+        expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
         raw = json.dumps(
             {
                 "token": {
                     "access_token": "a" * 40,
                     "refresh_token": "r" * 40,
-                    "expiry": "2026-12-09T23:58:04.524975+06:00",
+                    "expiry": expiry,
                     "expires_in": 3599,
                 },
                 "auth_method": "consumer",
@@ -372,6 +519,60 @@ class TokenTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 401)
 
 
+class ToolTranslationTest(unittest.TestCase):
+    def test_tool_history_translated(self):
+        request = to_gemini_request(
+            {
+                "model": "m",
+                "messages": [
+                    {"role": "user", "content": "погода?"},
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_abc",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_weather",
+                                    "arguments": '{"city": "Bishkek"}',
+                                },
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "call_abc", "content": '{"temp": 12}'},
+                ],
+                "tools": TOOLS,
+            }
+        )
+        contents = request["contents"]
+        self.assertEqual([item["role"] for item in contents], ["user", "model", "user"])
+        call = contents[1]["parts"][0]["functionCall"]
+        self.assertEqual(call, {"name": "get_weather", "args": {"city": "Bishkek"}})
+        response = contents[2]["parts"][0]["functionResponse"]
+        self.assertEqual(response["name"], "get_weather")
+        self.assertEqual(response["response"], {"temp": 12})
+
+    def test_tool_choice_modes(self):
+        body = {"model": "m", "messages": [{"role": "user", "content": "x"}], "tools": TOOLS}
+        required = to_gemini_request(dict(body, tool_choice="required"))
+        self.assertEqual(required["toolConfig"]["functionCallingConfig"], {"mode": "ANY"})
+        none = to_gemini_request(dict(body, tool_choice="none"))
+        self.assertEqual(none["toolConfig"]["functionCallingConfig"], {"mode": "NONE"})
+        named = to_gemini_request(
+            dict(body, tool_choice={"type": "function", "function": {"name": "get_weather"}})
+        )
+        self.assertEqual(
+            named["toolConfig"]["functionCallingConfig"],
+            {"mode": "ANY", "allowedFunctionNames": ["get_weather"]},
+        )
+
+    def test_no_tools_no_tool_config(self):
+        request = to_gemini_request({"model": "m", "messages": [{"role": "user", "content": "x"}]})
+        self.assertNotIn("tools", request)
+        self.assertNotIn("toolConfig", request)
+
+
 class ParsingTest(unittest.TestCase):
     def test_usage_maps_thoughts_to_reasoning(self):
         usage = usage_from({"usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 6,
@@ -387,6 +588,66 @@ class ParsingTest(unittest.TestCase):
     def test_empty_messages_rejected(self):
         with self.assertRaises(AntigravityError):
             to_gemini_request({"model": "m", "messages": []})
+
+    def test_sanitize_schema_drops_unsupported_keys(self):
+        schema = sanitize_schema(
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "city": {"type": "string", "description": "город"},
+                    "days": {"type": ["integer", "null"], "default": 1},
+                },
+                "required": ["city"],
+            }
+        )
+        self.assertEqual(schema["type"], "OBJECT")
+        self.assertNotIn("additionalProperties", schema)
+        self.assertEqual(schema["properties"]["city"], {"type": "STRING", "description": "город"})
+        self.assertTrue(schema["properties"]["days"]["nullable"])
+        self.assertNotIn("default", schema["properties"]["days"])
+        self.assertEqual(schema["required"], ["city"])
+
+    def test_text_fallback_ignores_foreign_json(self):
+        text = '{"name": "delete_all", "arguments": {}}'
+        calls, rest = tool_calls_from_text(text, {"get_weather"})
+        self.assertEqual(calls, [])
+        self.assertEqual(rest, text)
+
+    def test_text_fallback_reads_fenced_block(self):
+        text = '```json\n{"name": "get_weather", "arguments": {"city": "Osh"}}\n```'
+        calls, rest = tool_calls_from_text(text, {"get_weather"})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["name"], "get_weather")
+        self.assertEqual(json.loads(calls[0]["arguments"]), {"city": "Osh"})
+        self.assertEqual(rest, "")
+
+    def test_signature_travels_in_call_id(self):
+        payload = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "functionCall": {"name": "get_weather", "args": {"city": "X"}},
+                                "thoughtSignature": "c2lnbmF0dXJl",
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+        call = make_tool_call(extract_tool_calls(payload)[0])
+        self.assertTrue(call["id"].startswith("call_sig_"))
+        request = to_gemini_request(
+            {
+                "model": "m",
+                "messages": [{"role": "assistant", "content": None, "tool_calls": [call]}],
+                "tools": TOOLS,
+            }
+        )
+        part = request["contents"][0]["parts"][0]
+        self.assertEqual(part["thoughtSignature"], "c2lnbmF0dXJl")
 
 
 if __name__ == "__main__":

@@ -74,8 +74,14 @@ python3 -m openai_proxy.server --antigravity
 - `/v1/chat/completions` — обычный ответ или SSE при `"stream": true`;
   «мысли» модели уходят в `reasoning_content`, usage собирается из
   `usageMetadata` (включая `thoughtsTokenCount` -> `reasoning_tokens`).
-- `tools` пока не переводятся: запрос с ними получает 400, чтобы вызовы
-  инструментов не терялись молча.
+- `tools` переводятся в нативные вызовы: `functionDeclarations` в запросе,
+  `tool_calls` в ответе (`finish_reason: "tool_calls"`), история с
+  `role: "tool"` — в `functionResponse`. `thoughtSignature` модели едет
+  внутри `id` вызова и возвращается обратно в запросе. Если модель всё же
+  написала вызов текстом (`<tool_use>`, `<tool_call>`, ```json-блок), он
+  переводится в нативные `tool_calls`; посторонний JSON не трогается.
+  `tool_choice` (`none`/`required`/конкретная функция) становится
+  `toolConfig.functionCallingConfig`.
 
 Токен можно подложить файлом (`--token-file`) или переменной `$AGY_TOKEN`,
 формат тот же, что в keyring. Значение токена нигде не печатается.
@@ -118,12 +124,15 @@ python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antig
 `include_usage`, уменьшение remaining и 429, `/mock/limits`, проверка ключа;
 для Antigravity — каталог из `fetchAvailableModels`, конверт `v1internal`,
 перевод `messages` в `contents`, сборка usage, SSE-поток, повтор при 401,
-разбор секрета keyring и обновление токена.
+разбор секрета keyring и обновление токена, перевод `tools` и истории
+вызовов, `tool_choice`, нативные `tool_calls` в ответе и SSE, текстовый
+фолбэк, санитизация JSON-схемы.
 
 ## Ограничения
 
 - Живой API не проверялся: обращение к `daily-cloudcode-pa.googleapis.com`
   под токеном пользователя отклонил классификатор разрешений. Поэтому
   конверт запроса и разбор SSE проверены только на локальной подмене.
-- `tools`, изображения и `/v1/responses` не поддержаны.
+- Изображения и `/v1/responses` не поддержаны; из `tools` переводятся только
+  `function`, остальные типы получают 400.
 - Режим `mock` считает токены приблизительно: токенизатора в зависимостях нет.
