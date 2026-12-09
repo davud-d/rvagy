@@ -12,6 +12,10 @@ python3 -m openai_proxy.server --port 8787
 отвечает детерминированным текстом с пометкой `[mock:...]`, чтобы такие
 ответы нельзя было спутать с настоящими.
 
+Адрес по умолчанию — `127.0.0.1:8787` (`--host`, `--port`). Режимов три:
+`mock`, `--upstream` (прокси к любому OpenAI-совместимому API) и
+`--antigravity` (настоящий Antigravity с токеном из keyring).
+
 ## Эндпоинты
 
 | метод и путь | что делает |
@@ -52,6 +56,30 @@ x-ratelimit-reset-tokens: 59.8s
 Токены считаются приблизительно (около 4 символов на токен) — токенизатора
 в зависимостях нет, поэтому цифры стоит воспринимать как оценку.
 
+## Режим Antigravity
+
+```fish
+python3 -m openai_proxy.server --antigravity
+```
+
+Токен берётся из той же записи keyring, которой пользуется `agy`
+(`service=gemini`, `username=antigravity`), обновляется по `refresh_token`,
+а запросы переводятся во внутренний API Cloud Code Assist:
+`/v1internal:loadCodeAssist`, `:fetchAvailableModels`, `:generateContent`,
+`:streamGenerateContent?alt=sse`.
+
+- `/v1/models` — живой каталог из `fetchAvailableModels`, с `display_name`
+  и кэшем на 5 минут. Если токен или сеть недоступны, отдаётся ошибка, а не
+  выдуманный список.
+- `/v1/chat/completions` — обычный ответ или SSE при `"stream": true`;
+  «мысли» модели уходят в `reasoning_content`, usage собирается из
+  `usageMetadata` (включая `thoughtsTokenCount` -> `reasoning_tokens`).
+- `tools` пока не переводятся: запрос с ними получает 400, чтобы вызовы
+  инструментов не терялись молча.
+
+Токен можно подложить файлом (`--token-file`) или переменной `$AGY_TOKEN`,
+формат тот же, что в keyring. Значение токена нигде не печатается.
+
 ## Режим прокси
 
 ```fish
@@ -74,20 +102,28 @@ python3 -m openai_proxy.server --upstream https://api.openai.com \
 | `--upstream-key` | ключ для upstream |
 | `--rpm-scale`, `--tpm-scale` | множители лимитов, удобно для проверки 429 |
 | `--chunk-delay` | пауза между SSE-чанками, сек |
+| `--antigravity` | режим Antigravity: токен из keyring |
+| `--antigravity-base` | другой базовый URL Cloud Code Assist |
+| `--project` | GCP-проект; по умолчанию из `loadCodeAssist` |
+| `--token-file` | JSON с токеном вместо keyring |
 
 ## Проверка
 
 ```fish
-python3 -m unittest openai_proxy.tests.test_server -v
+python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antigravity -v
 ```
 
 Покрыто: список моделей, форма ответа и usage, рост prompt-токенов,
 валидация effort, 404 на неизвестную модель, битый JSON, стриминг с
-`include_usage`, уменьшение remaining и 429, `/mock/limits`, проверка ключа.
+`include_usage`, уменьшение remaining и 429, `/mock/limits`, проверка ключа;
+для Antigravity — каталог из `fetchAvailableModels`, конверт `v1internal`,
+перевод `messages` в `contents`, сборка usage, SSE-поток, повтор при 401,
+разбор секрета keyring и обновление токена.
 
 ## Ограничения
 
-- Тела запросов к настоящему провайдеру не сверялись: в этом окружении нет
-  сети, режим `--upstream` проверен только по коду.
-- Это заглушка, а не полноценный API: нет `/v1/responses`, `/v1/embeddings`,
-  tool-calls и изображений.
+- Живой API не проверялся: обращение к `daily-cloudcode-pa.googleapis.com`
+  под токеном пользователя отклонил классификатор разрешений. Поэтому
+  конверт запроса и разбор SSE проверены только на локальной подмене.
+- `tools`, изображения и `/v1/responses` не поддержаны.
+- Режим `mock` считает токены приблизительно: токенизатора в зависимостях нет.

@@ -24,8 +24,37 @@ import time
 import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlparse
+
+try:  # обычный запуск: python3 -m openai_proxy.server
+    from .antigravity import (
+        BASE_URL,
+        AntigravityClient,
+        AntigravityError,
+        ModelInfo,
+        TokenProvider,
+        candidate_finish,
+        content_text,
+        load_credentials,
+        response_text,
+        to_gemini_request,
+        usage_from,
+    )
+except ImportError:  # запуск файлом: python3 openai_proxy/server.py
+    from antigravity import (  # type: ignore[no-redef]
+        BASE_URL,
+        AntigravityClient,
+        AntigravityError,
+        ModelInfo,
+        TokenProvider,
+        candidate_finish,
+        content_text,
+        load_credentials,
+        response_text,
+        to_gemini_request,
+        usage_from,
+    )
 
 VERSION = "0.1.0"
 WINDOW_SECONDS = 60.0
@@ -74,6 +103,11 @@ class Config:
     rpm_scale: float = 1.0
     tpm_scale: float = 1.0
     chunk_delay: float = 0.0
+    antigravity: bool = False
+    antigravity_base: str | None = None
+    antigravity_client: Any = None
+    project: str | None = None
+    token_file: str | None = None
 
 
 class Window:
@@ -168,21 +202,6 @@ def estimate_tokens(text: str) -> int:
     return max(1, math.ceil(len(text) / 4))
 
 
-def content_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [
-            str(part.get("text", ""))
-            for part in content
-            if isinstance(part, dict) and part.get("type") in {"text", "input_text"}
-        ]
-        return "\n".join(parts)
-    if content is None:
-        return ""
-    return str(content)
-
-
 def prompt_tokens_for(messages: list[Any], tools: Any) -> int:
     total = 3
     for message in messages:
@@ -230,6 +249,99 @@ def fmt_duration(seconds: float) -> str:
         minutes += 1
         rest = 0
     return f"{minutes}m{rest}s"
+
+
+class AntigravityBackend:
+    """Переводит OpenAI-запросы в v1internal и обратно."""
+
+    MODEL_TTL_SECONDS = 300.0
+
+    def __init__(self, client: AntigravityClient) -> None:
+        self.client = client
+        self._lock = threading.Lock()
+        self._models: list[ModelInfo] = []
+        self._models_at = 0.0
+
+    def models(self) -> list[ModelInfo]:
+        with self._lock:
+            fresh = self._models and (time.monotonic() - self._models_at) < self.MODEL_TTL_SECONDS
+            if fresh:
+                return self._models
+            try:
+                self._models = self.client.models()
+                self._models_at = time.monotonic()
+            except AntigravityError:
+                if not self._models:
+                    raise  # первый запрос не удался — честной ошибки достаточно
+            return self._models
+
+    def complete(self, body: dict) -> dict:
+        model = require_model(body)
+        payload = self.client.generate(model, to_gemini_request(body))
+        text, reasoning = response_text(payload)
+        message: dict[str, Any] = {"role": "assistant", "content": text}
+        if reasoning:
+            message["reasoning_content"] = reasoning
+        usage = usage_from(payload) or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        return {
+            "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": message,
+                    "finish_reason": candidate_finish(payload) or "stop",
+                    "logprobs": None,
+                }
+            ],
+            "usage": usage,
+            "system_fingerprint": SYSTEM_FINGERPRINT,
+        }
+
+    def stream(self, body: dict) -> Iterator[dict]:
+        model = require_model(body)
+        finish = "stop"
+        usage: dict | None = None
+        for payload in self.client.stream(model, to_gemini_request(body)):
+            text, reasoning = response_text(payload)
+            if reasoning:
+                yield {"reasoning": reasoning}
+            if text:
+                yield {"text": text}
+            reason = candidate_finish(payload)
+            if reason:
+                finish = reason
+            current = usage_from(payload)
+            if current:
+                usage = current
+        yield {"finish": finish, "usage": usage}
+
+
+def require_model(body: dict) -> str:
+    """Проверки OpenAI-запроса, которые мост не умеет обойти молча."""
+    model = body.get("model")
+    if not isinstance(model, str) or not model:
+        raise AntigravityError(
+            "you must provide a model parameter",
+            status=400,
+            code="missing_required_parameter",
+        )
+    if (body.get("n") or 1) != 1:
+        raise AntigravityError("'n' other than 1 не поддержан", status=400, code="unsupported_value")
+    if body.get("tools"):
+        raise AntigravityError("tools пока не переводятся в v1internal", status=400, code="unsupported_value")
+    return model
+
+
+def build_antigravity_client(config: "Config") -> AntigravityClient:
+    tokens = TokenProvider(loader=lambda: load_credentials(config.token_file))
+    return AntigravityClient(
+        tokens,
+        base=config.antigravity_base or BASE_URL,
+        project=config.project,
+    )
 
 
 # --- HTTP ------------------------------------------------------------------
@@ -303,6 +415,15 @@ class Handler(BaseHTTPRequestHandler):
             return b""
         return self.rfile.read(min(length, MAX_BODY_BYTES))
 
+    def _mode(self) -> str:
+        if self.state.config.antigravity:
+            return "antigravity"
+        return "proxy" if self.state.config.upstream else "mock"
+
+    @property
+    def antigravity(self) -> "AntigravityBackend | None":
+        return getattr(self.server, "antigravity", None)
+
     def _limit_headers(self, spec: ModelSpec, request_id: str, started: float) -> dict[str, str]:
         snap = self.state.snapshot(spec)
         return {
@@ -351,12 +472,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path == "/healthz":
-            mode = "proxy" if self.state.config.upstream else "mock"
-            return self._send_json(200, {"status": "ok", "mode": mode, "version": VERSION})
+            return self._send_json(200, {"status": "ok", "mode": self._mode(), "version": VERSION})
         if self.state.config.upstream and path.startswith("/v1"):
             return self._proxy(None)
         if not self._authorized():
             return
+        backend = self.antigravity
+        if backend is not None:
+            if path == "/v1/models":
+                return self._antigravity_models(backend)
+            if path.startswith("/v1/models/"):
+                return self._antigravity_model(backend, path[len("/v1/models/") :])
         if path == "/v1/models":
             data = [
                 {
@@ -388,11 +514,10 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
         if path == "/mock/limits":
-            mode = "proxy" if self.state.config.upstream else "mock"
             return self._send_json(
                 200,
                 {
-                    "mode": mode,
+                    "mode": self._mode(),
                     "requests_served": self.state.requests_total,
                     "models": {spec.id: self.state.snapshot(spec) for spec in MODELS},
                     "upstream": self.state.upstream_limits,
@@ -406,11 +531,166 @@ class Handler(BaseHTTPRequestHandler):
             return self._proxy(self._read_body())
         if not self._authorized():
             return
+        backend = self.antigravity
+        if backend is not None and path == "/v1/chat/completions":
+            return self._antigravity_chat(backend)
         if path != "/v1/chat/completions":
             return self._error(404, f"Unknown request URL: POST {self.path}", code="unknown_url")
         started = time.perf_counter()
         request_id = "req_" + uuid.uuid4().hex[:24]
         self._handle_chat(started, request_id)
+
+    # -- antigravity --
+
+    def _antigravity_models(self, backend: "AntigravityBackend") -> None:
+        try:
+            models = backend.models()
+        except AntigravityError as exc:
+            return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
+        data = [
+            {
+                "id": model.id,
+                "object": "model",
+                "created": 0,
+                "owned_by": "antigravity",
+                "display_name": model.display_name,
+            }
+            for model in models
+        ]
+        self._send_json(200, {"object": "list", "data": data})
+
+    def _antigravity_model(self, backend: "AntigravityBackend", model_id: str) -> None:
+        try:
+            models = backend.models()
+        except AntigravityError as exc:
+            return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
+        for model in models:
+            if model.id == model_id:
+                return self._send_json(
+                    200,
+                    {
+                        "id": model.id,
+                        "object": "model",
+                        "created": 0,
+                        "owned_by": "antigravity",
+                        "display_name": model.display_name,
+                    },
+                )
+        self._error(
+            404,
+            f"The model `{model_id}` does not exist or you do not have access to it.",
+            code="model_not_found",
+            param="model",
+        )
+
+    def _antigravity_chat(self, backend: "AntigravityBackend") -> None:
+        raw = self._read_body()
+        try:
+            body = json.loads(raw or b"{}")
+        except json.JSONDecodeError as exc:
+            return self._error(
+                400, f"We could not parse the JSON body of your request: {exc.msg}.", code="invalid_json"
+            )
+        if not isinstance(body, dict):
+            return self._error(400, "Request body must be a JSON object.", code="invalid_json")
+
+        request_id = "req_" + uuid.uuid4().hex[:24]
+        if body.get("stream"):
+            return self._antigravity_stream(backend, body, request_id)
+
+        started = time.perf_counter()
+        try:
+            payload = backend.complete(body)
+        except AntigravityError as exc:
+            return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
+        headers = {
+            "x-request-id": request_id,
+            "openai-model": str(body.get("model") or ""),
+            "openai-organization": MOCK_ORG,
+            "openai-processing-ms": str(int((time.perf_counter() - started) * 1000)),
+        }
+        self._send_json(200, payload, headers)
+
+    def _antigravity_stream(self, backend: "AntigravityBackend", body: dict, request_id: str) -> None:
+        include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
+        chunk_id = "chatcmpl-" + uuid.uuid4().hex[:24]
+        created = int(time.time())
+        model = str(body.get("model") or "")
+        base = {"id": chunk_id, "object": "chat.completion.chunk", "created": created, "model": model}
+
+        def emit(payload: dict) -> None:
+            self._write_chunk(b"data: " + json.dumps(payload, ensure_ascii=False).encode() + b"\n\n")
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("x-request-id", request_id)
+        self.send_header("openai-model", model)
+        self.end_headers()
+
+        try:
+            emit(
+                {
+                    **base,
+                    "choices": [
+                        {"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}
+                    ],
+                }
+            )
+            for event in backend.stream(body):
+                if "reasoning" in event:
+                    emit(
+                        {
+                            **base,
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "delta": {"reasoning_content": event["reasoning"]},
+                                    "finish_reason": None,
+                                }
+                            ],
+                        }
+                    )
+                if "text" in event:
+                    emit(
+                        {
+                            **base,
+                            "choices": [
+                                {"index": 0, "delta": {"content": event["text"]}, "finish_reason": None}
+                            ],
+                        }
+                    )
+                if "finish" in event:
+                    emit(
+                        {
+                            **base,
+                            "choices": [{"index": 0, "delta": {}, "finish_reason": event["finish"]}],
+                        }
+                    )
+                    if include_usage and event.get("usage"):
+                        emit({**base, "choices": [], "usage": event["usage"]})
+            self._write_chunk(b"data: [DONE]\n\n")
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except AntigravityError as exc:
+            payload = {
+                "error": {
+                    "message": str(exc),
+                    "type": "api_error",
+                    "param": None,
+                    "code": exc.code or "upstream_error",
+                }
+            }
+            try:
+                self._write_chunk(b"data: " + json.dumps(payload, ensure_ascii=False).encode() + b"\n\n")
+                self._write_chunk(b"data: [DONE]\n\n")
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     # -- chat completions --
 
@@ -702,6 +982,12 @@ def make_server(host: str, port: int, config: Config) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     server.state = State(config)  # type: ignore[attr-defined]
+    if config.antigravity_client is not None:
+        server.antigravity = AntigravityBackend(config.antigravity_client)  # type: ignore[attr-defined]
+    elif config.antigravity:
+        server.antigravity = AntigravityBackend(build_antigravity_client(config))  # type: ignore[attr-defined]
+    else:
+        server.antigravity = None  # type: ignore[attr-defined]
     return server
 
 
@@ -723,6 +1009,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rpm-scale", type=float, default=1.0, help="множитель лимита запросов в минуту")
     parser.add_argument("--tpm-scale", type=float, default=1.0, help="множитель лимита токенов в минуту")
     parser.add_argument("--chunk-delay", type=float, default=0.0, help="пауза между чанками SSE, сек")
+    parser.add_argument(
+        "--antigravity",
+        action="store_true",
+        help="ходить в Antigravity (Cloud Code Assist); токен берётся из keyring",
+    )
+    parser.add_argument(
+        "--antigravity-base",
+        default=None,
+        help=f"базовый URL Cloud Code Assist (по умолчанию {BASE_URL})",
+    )
+    parser.add_argument("--project", default=None, help="GCP-проект; по умолчанию из loadCodeAssist")
+    parser.add_argument(
+        "--token-file",
+        default=None,
+        help="взять OAuth-токен из JSON-файла вместо keyring",
+    )
     args = parser.parse_args(argv)
 
     config = Config(
@@ -732,10 +1034,19 @@ def main(argv: list[str] | None = None) -> int:
         rpm_scale=args.rpm_scale,
         tpm_scale=args.tpm_scale,
         chunk_delay=args.chunk_delay,
+        antigravity=args.antigravity,
+        antigravity_base=args.antigravity_base,
+        project=args.project,
+        token_file=args.token_file,
     )
     server = make_server(args.host, args.port, config)
     host, port = server.server_address[:2]
-    mode = f"proxy -> {config.upstream}" if config.upstream else "mock"
+    if config.antigravity:
+        mode = f"antigravity -> {config.antigravity_base or BASE_URL}"
+    elif config.upstream:
+        mode = f"proxy -> {config.upstream}"
+    else:
+        mode = "mock"
     print(f"openai-proxy {VERSION} on http://{host}:{port} ({mode})", file=sys.stderr)
     try:
         server.serve_forever()
