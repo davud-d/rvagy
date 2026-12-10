@@ -103,7 +103,7 @@ def panel(d, box, title=None):
     return y + 62
 
 
-def build_plan(rows, width, cps=55, stagger=0.12, start=0.6):
+def build_plan(rows, width, cps=110, stagger=0.11, start=0.6):
     plan, t = [], start
     for kind, text in rows:
         if kind == "blank":
@@ -118,7 +118,7 @@ def build_plan(rows, width, cps=55, stagger=0.12, start=0.6):
             if k in ("cmd", "cont"):
                 dur = len(chunk) / cps
                 plan.append([k, chunk, t, dur])
-                t += dur + 0.22
+                t += dur + 0.10
             else:
                 plan.append([k, chunk, t, 0.0])
                 t += stagger
@@ -189,7 +189,7 @@ def mix(fg, a, bg=BG):
     return tuple(int(bg[i] + (fg[i] - bg[i]) * a) for i in range(3))
 
 
-def a_of(t, delay, dur=0.22):
+def a_of(t, delay, dur=0.16):
     return max(0.0, min(1.0, (t - delay) / dur))
 
 
@@ -217,7 +217,7 @@ def scene(dur):
     return deco
 
 
-@scene(12)
+@scene(6)
 def s_hook(d, img, t):
     a = min(1.0, max(0.0, t / 0.5))
     d.text((M, 150), "rvagy · локальный сервер, совместимый с OpenAI", font=mono(24), fill=DIM)
@@ -231,11 +231,11 @@ def s_hook(d, img, t):
         ("cmd", "python3 -m openai_proxy.server"),
         ("out", START[0]),
         ("out", START[1]),
-    ], CW - 72, start=0.4)
+    ], CW - 72, start=0.25)
     draw_terminal(d, box, plan, t)
 
 
-@scene(20)
+@scene(8)
 def s_modes(d, img, t):
     d.text((M, 150), "два режима на одном адресе", font=inter(64, 600), fill=TEXT)
     d.text((M, 250), "mock отвечает сам и помечает ответы [mock:...].", font=inter(34), fill=DIM)
@@ -248,11 +248,11 @@ def s_modes(d, img, t):
         ("hl", HEALTH[0]),
     ], CW - 72, start=0.1)
     draw_terminal(d, box, plan, t)
-    if t > 4.0:
+    if t > 2.2:
         d.text((M, 760), "поле mode в ответе говорит, кто ответил.", font=inter(30), fill=FAINT)
 
 
-@scene(18)
+@scene(9)
 def s_catalog(d, img, t):
     d.text((M, 140), "каталог моделей", font=inter(60, 600), fill=TEXT)
     d.text((M, 226), "GET /v1/models — тот же список, что у OpenAI.", font=inter(32), fill=DIM)
@@ -264,11 +264,11 @@ def s_catalog(d, img, t):
             rows.append(("hl", line))
         else:
             rows.append(("out", line))
-    plan = build_plan(rows, CW - 72, start=0.1, stagger=0.26)
+    plan = build_plan(rows, CW - 72, start=0.1, stagger=0.12)
     draw_terminal(d, box, plan, t)
 
 
-@scene(28)
+@scene(12)
 def s_first(d, img, t):
     d.text((M, 140), "первый запрос", font=inter(60, 600), fill=TEXT)
     d.text((M, 226), "POST /v1/chat/completions — как у OpenAI. Мок отвечает сразу.", font=inter(32), fill=DIM)
@@ -284,11 +284,11 @@ def s_first(d, img, t):
             rows.append(("hl", line))
         else:
             rows.append(("out", line))
-    plan = build_plan(rows, CW - 72, start=0.1, stagger=0.30)
+    plan = build_plan(rows, CW - 72, start=0.1, stagger=0.14)
     draw_terminal(d, box, plan, t)
 
 
-@scene(22)
+@scene(10)
 def s_stream(d, img, t):
     d.text((M, 140), "стриминг", font=inter(60, 600), fill=TEXT)
     d.text((M, 226), "\"stream\": true и -N у curl: текст приходит кусками, конец — data: [DONE].",
@@ -307,7 +307,7 @@ def s_stream(d, img, t):
             rows.append(("hl", line))
         else:
             rows.append(("out", line))
-    plan = build_plan(rows, CW - 72, start=0.1, stagger=0.5)
+    plan = build_plan(rows, CW - 72, start=0.1, stagger=0.15)
     draw_terminal(d, box, plan, t)
 
 
@@ -323,14 +323,14 @@ def window(d, img, box, url, image):
     img.paste(image.resize((nw, nh), Image.LANCZOS), (ox, oy))
 
 
-@scene(24)
+@scene(9)
 def s_dash(d, img, t):
     ra = a_of(t, 0.05, 0.4)
     d.text((M, 150), "дашборд", font=inter(64, 600), fill=mix(TEXT, ra))
     lines = ["запросы с токенами", "кэш и график за 14 дней", "квоты — только с --antigravity",
              "модели: клик копирует"]
     for i, line in enumerate(lines):
-        a = a_of(t, 0.45 + i * 0.45)
+        a = a_of(t, 0.30 + i * 0.22)
         if a <= 0:
             continue
         y = 280 + i * 120
@@ -338,24 +338,24 @@ def s_dash(d, img, t):
         for j, chunk in enumerate(wrap_words(line, inter(30), 300)):
             d.text((M + 24, y + j * 40), chunk, font=inter(30),
                    fill=mix(SOFT if i < 3 else DIM, a))
-    a = a_of(t, 2.4)
+    a = a_of(t, 1.25)
     if a > 0:
         d.text((M + 24, 760), "127.0.0.1:8787", font=mono(24), fill=mix(FAINT, a))
     window(d, img, (470, 96, 1370, 950), "127.0.0.1:8787", DASH)
 
 
-@scene(18)
+@scene(7)
 def s_request(d, img, t):
     d.text((M, 150), "один запрос", font=inter(64, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
     lines = ["системный промпт", "промпт пользователя", "ответ модели", "токены и задержка"]
     for i, line in enumerate(lines):
-        a = a_of(t, 0.45 + i * 0.45)
+        a = a_of(t, 0.30 + i * 0.22)
         if a <= 0:
             continue
         y = 280 + i * 120
         d.rectangle([M, y + 10, M + 2, y + 90], fill=mix((70, 70, 70), a))
         d.text((M + 24, y), line, font=inter(30), fill=mix(SOFT, a))
-    a = a_of(t, 2.4)
+    a = a_of(t, 1.25)
     if a > 0:
         d.text((M + 24, 760), "клик по строке журнала", font=mono(24), fill=mix(FAINT, a))
     window(d, img, (470, 96, 1370, 950), "127.0.0.1:8787 · запрос", DASH_REQ)
@@ -377,7 +377,7 @@ PY_CODE = [
 ]
 
 
-@scene(24)
+@scene(9)
 def s_clients(d, img, t):
     d.text((M, 120), "подключить клиента", font=inter(56, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
     d.text((M, 196), "Любой клиент OpenAI: меняется только base url.", font=inter(30),
@@ -386,7 +386,7 @@ def s_clients(d, img, t):
     panel(d, box, "chat.py")
     y = box[1] + 92
     for i, line in enumerate(PY_CODE):
-        a = a_of(t, 0.4 + i * 0.09, 0.18)
+        a = a_of(t, 0.3 + i * 0.06, 0.14)
         if a <= 0:
             y += LINE_H
             continue
@@ -400,14 +400,14 @@ def s_clients(d, img, t):
     ]
     y = 880
     for i, (name, value) in enumerate(rows):
-        a = a_of(t, 1.9 + i * 0.45)
+        a = a_of(t, 1.2 + i * 0.25)
         if a > 0:
             d.text((M, y), name, font=inter(26, 500), fill=mix(TEXT, a))
             d.text((M + 196, y - 2), value, font=mono(24), fill=mix(DIM, a))
         y += 48
 
 
-@scene(20)
+@scene(7.5)
 def s_live(d, img, t):
     d.text((M, 150), "настоящие модели", font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
     d.text((M, 236), "Нужны agy и secret-tool (libsecret), вход — через agy.", font=inter(32),
@@ -418,7 +418,7 @@ def s_live(d, img, t):
     panel(d, box, "terminal")
     plan = build_plan([
         ("cmd", "python3 -m openai_proxy.server --antigravity"),
-    ], CW - 72, start=0.6)
+    ], CW - 72, start=0.3)
     draw_terminal(d, box, plan, t)
     notes = [
         "каталог: fetchAvailableModels + agy models",
@@ -426,12 +426,12 @@ def s_live(d, img, t):
         "GET /v1/limits — квоты 5h и weekly",
     ]
     for i, note in enumerate(notes):
-        a = a_of(t, 3.2 + i * 0.5)
+        a = a_of(t, 1.6 + i * 0.3)
         if a > 0:
             d.text((M, 700 + i * 58), note, font=inter(28), fill=mix(DIM, a))
 
 
-@scene(16)
+@scene(6.5)
 def s_errors(d, img, t):
     d.text((M, 150), "если запрос не прошёл", font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
     rows = [
@@ -442,7 +442,7 @@ def s_errors(d, img, t):
     ]
     y = 300
     for i, (code, text) in enumerate(rows):
-        a = a_of(t, 0.45 + i * 0.4)
+        a = a_of(t, 0.25 + i * 0.25)
         if a > 0:
             d.rectangle([M, y + 6, M + 2, y + 52], fill=mix((70, 70, 70), a))
             d.text((M + 24, y), code, font=mono(30, "Medium"), fill=mix(TEXT, a))
@@ -450,7 +450,7 @@ def s_errors(d, img, t):
         y += 120
 
 
-@scene(18)
+@scene(7.5)
 def s_end(d, img, t):
     d.text((M, 150), "дальше", font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
     rows = [
@@ -461,14 +461,14 @@ def s_end(d, img, t):
     ]
     y = 290
     for i, (name, what) in enumerate(rows):
-        a = a_of(t, 0.45 + i * 0.4)
+        a = a_of(t, 0.25 + i * 0.25)
         if a > 0:
             d.text((M, y), name, font=mono(28), fill=mix(TEXT, a))
             d.text((M + 560, y), what, font=inter(28), fill=mix(DIM, a))
         y += 86
     for i, line in enumerate(["Сервер слушает только 127.0.0.1.",
                               "Токен agy клиенту не передавай."]):
-        a = a_of(t, 2.4 + i * 0.4)
+        a = a_of(t, 1.4 + i * 0.3)
         if a > 0:
             d.text((M, 800 + i * 46), line, font=inter(32), fill=mix(SOFT, a))
 
@@ -492,8 +492,8 @@ def render(t_global):
     dur, fn = SCENES[idx]
     fn(d, img, min(local, dur))
 
-    # crossfade into the next scene over the last 0.24 s
-    fade_len = 0.24
+    # crossfade into the next scene over the last 0.18 s
+    fade_len = 0.18
     if idx + 1 < len(SCENES) and local > dur - fade_len:
         nxt = Image.new("RGB", (W, H), BG)
         nd = ImageDraw.Draw(nxt)

@@ -17,7 +17,7 @@ openai-proxy 0.1.0 on http://127.0.0.1:8787 (mock)
 dashboard: http://127.0.0.1:8787/
 ```
 
-## 0:12 — two modes, one address
+## 0:06 — two modes, one address
 
 > mock отвечает сам и помечает ответы [mock:...].
 > antigravity идёт в твой аккаунт agy: токен берётся из keyring.
@@ -29,7 +29,7 @@ $ curl -fsS http://127.0.0.1:8787/healthz
 
 > поле mode в ответе говорит, кто ответил.
 
-## 0:32 — model catalog
+## 0:14 — model catalog
 
 > GET /v1/models — тот же список, что у OpenAI.
 
@@ -39,7 +39,7 @@ $ curl -fsS http://127.0.0.1:8787/v1/models | python3 -m json.tool
 
 The real response follows: `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `o4-mini`.
 
-## 0:50 — first request
+## 0:23 — first request
 
 > POST /v1/chat/completions — как у OpenAI. Мок отвечает сразу.
 
@@ -52,24 +52,24 @@ $ curl -fsS http://127.0.0.1:8787/v1/chat/completions \
 `content`, tagged `[mock:gpt-5]`, and `total_tokens` are highlighted in the
 response.
 
-## 1:18 — streaming
+## 0:35 — streaming
 
 > "stream": true и -N у curl: текст приходит кусками, конец — data: [DONE].
 
 The real stream follows: `chat.completion.chunk`, pieces in
 `choices[0].delta.content`, and the last line `data: [DONE]`.
 
-## 1:40 — dashboard
+## 0:45 — dashboard
 
 > запросы с токенами · кэш и график за 14 дней · квоты — только с --antigravity ·
 > модели: клик копирует · 127.0.0.1:8787
 
-## 2:04 — one request
+## 0:54 — one request
 
 > системный промпт · промпт пользователя · ответ модели · токены и задержка
 > клик по строке журнала
 
-## 2:22 — connect a client
+## 1:01 — connect a client
 
 > Любой клиент OpenAI: меняется только base url.
 
@@ -80,7 +80,7 @@ addresses:
 > Codex — база провайдера http://127.0.0.1:8787/v1
 > Kvist — /provider, провайдер rvagy, ключ local
 
-## 2:46 — real models
+## 1:10 — real models
 
 > Нужны agy и secret-tool (libsecret), вход — через agy.
 > Мост читает OAuth-токен из keyring и говорит с Cloud Code Assist.
@@ -93,14 +93,14 @@ $ python3 -m openai_proxy.server --antigravity
 > reasoning_effort → суффикс модели -low … -max
 > GET /v1/limits — квоты 5h и weekly
 
-## 3:06 — if a request fails
+## 1:17 — if a request fails
 
 > 401 — ключ в Authorization не тот
 > 404 model_not_found — id не из каталога режима
 > 404 unknown_url — лишний /v1 или /responses
 > 429 — подожди retry-after секунд
 
-## 3:22 — next
+## 1:24 — next
 
 > README.md — запуск и дашборд
 > docs/clients.md — подключение клиентов

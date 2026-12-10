@@ -2,7 +2,7 @@
 
 ## What it is
 
-One 1920×1080, 25 fps, 3:40 silent film: every word that would be spoken is on
+One 1920×1080, 25 fps, 1:31 silent film: every word that would be spoken is on
 screen. The goal is that someone who has never seen the repository understands
 in one sitting what rvagy is, starts the mock server, makes a first request and
 knows where to read next.
@@ -62,24 +62,26 @@ not on a bare card.
 
 | Time | Scene | What happens |
 | --- | --- | --- |
-| 0:00–0:12 | what it is | headline and the real startup output |
-| 0:12–0:32 | two modes | `curl /healthz`, `mode: mock` |
-| 0:32–0:50 | catalog | `/v1/models` scrolling to `o4-mini` |
-| 0:50–1:18 | first request | command typed, JSON scrolling, `content` and `total_tokens` highlighted |
-| 1:18–1:40 | streaming | `"stream": true`, SSE chunks, `data: [DONE]` |
-| 1:40–2:04 | dashboard | the live screen: tokens, cache, chart, quota, models |
-| 2:04–2:22 | one request | prompts and tokens of a single request |
-| 2:22–2:46 | clients | `chat.py` from docs, three addresses for Claude Code, Codex, Kvist |
-| 2:46–3:06 | real models | `--antigravity` and what changes |
-| 3:06–3:22 | errors | 401 / 404 / 429 from `docs/clients.ru.md` |
-| 3:22–3:40 | next | four files and two safety notes |
+| 0:00–0:06 | what it is | headline and the real startup output |
+| 0:06–0:14 | two modes | `curl /healthz`, `mode: mock` |
+| 0:14–0:23 | catalog | `/v1/models` scrolling to `o4-mini` |
+| 0:23–0:35 | first request | command typed, JSON scrolling, `content` and `total_tokens` highlighted |
+| 0:35–0:45 | streaming | `"stream": true`, SSE chunks, `data: [DONE]` |
+| 0:45–0:54 | dashboard | the live screen: tokens, cache, chart, quota, models |
+| 0:54–1:01 | one request | prompts and tokens of a single request |
+| 1:01–1:10 | clients | `chat.py` from docs, three addresses for Claude Code, Codex, Kvist |
+| 1:10–1:17 | real models | `--antigravity` and what changes |
+| 1:17–1:24 | errors | 401 / 404 / 429 from `docs/clients.ru.md` |
+| 1:24–1:31 | next | four files and two safety notes |
 
 ## Motion
 
-Only what a terminal does: characters appear as they are typed, output lines
-arrive one by one, output scrolls. Text elsewhere fades in place, 220 ms, one
-line after another — nothing slides, nothing floats. Scene changes are cuts with
-a 240 ms dissolve.
+Only what a terminal does: characters appear as they are typed (about 110 per
+second), output lines arrive one by one, output scrolls. Text elsewhere fades in
+place, 160 ms, one line after another, 220 ms apart — nothing slides, nothing
+floats. Each scene is cut so that the last line lands three to five seconds
+before the next cut: no held frames waiting for nothing. Scene changes are cuts
+with a 180 ms dissolve.
 
 ## Sound
 

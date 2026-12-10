@@ -65,7 +65,7 @@ def analyse():
 def stills():
     for old in glob.glob(os.path.join(CHECK, "still-*.png")):
         os.remove(old)
-    for at in (0.4, 6, 20, 40, 62, 90, 112, 136, 152, 172, 194, 210, 219):
+    for at in (1.0, 4.5, 10, 18, 29, 40, 49, 58, 65, 74, 81, 88, 90.5):
         out = os.path.join(CHECK, f"still-{int(at * 10):04d}.png")
         subprocess.run(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", str(at),

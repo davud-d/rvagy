@@ -1,6 +1,6 @@
 # video
 
-The guide for rvagy: `out/rvagy-guide.mp4` — 3:40, 1920×1080, 25 fps, silent,
+The guide for rvagy: `out/rvagy-guide.mp4` — 1:31, 1920×1080, 25 fps, silent,
 Russian on-screen text.
 
 | File | What it is |
