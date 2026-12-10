@@ -1,0 +1,14 @@
+openai-proxy 0.1.0 on http://127.0.0.1:8787 (mock)
+dashboard: http://127.0.0.1:8787/
+127.0.0.1 "GET /healthz HTTP/1.1" 200 -
+127.0.0.1 "GET /healthz HTTP/1.1" 200 -
+127.0.0.1 "GET /v1/models HTTP/1.1" 200 -
+127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 -
+127.0.0.1 "POST /v1/chat/completions HTTP/1.1" 200 -
+127.0.0.1 "GET /mock/limits HTTP/1.1" 200 -
+127.0.0.1 "POST /v1/messages HTTP/1.1" 200 -
+127.0.0.1 "POST /v1/responses HTTP/1.1" 200 -
+127.0.0.1 "GET /v1/models/does-not-exist HTTP/1.1" 404 -
+127.0.0.1 "GET /v1/models/does-not-exist HTTP/1.1" 404 -
+127.0.0.1 "GET /dashboard/api/overview?limit=5 HTTP/1.1" 200 -
+127.0.0.1 "GET /v1/models HTTP/1.1" 200 -

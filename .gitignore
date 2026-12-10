@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 KVIST.md
 KVIST-CHAT.md
+video/capture/demo-requests.jsonl

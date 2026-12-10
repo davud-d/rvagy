@@ -1,0 +1,266 @@
+{
+    "object": "overview",
+    "mode": "mock",
+    "version": "0.1.0",
+    "server_time": 1796922004.4048457,
+    "summary": {
+        "today": {
+            "date": "2026-12-10",
+            "requests": 4,
+            "ok": 4,
+            "errors": 0,
+            "prompt": 44,
+            "completion": 1702,
+            "total": 1746,
+            "reused": 12,
+            "new": 32,
+            "cached": 0,
+            "cache_percent": 27.3,
+            "cache_reported": 0,
+            "cache_estimated": 4,
+            "models": [
+                {
+                    "id": "gpt-5",
+                    "total": 1746
+                }
+            ]
+        },
+        "days": [
+            {
+                "date": "2026-11-27",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-11-28",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-11-29",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-11-30",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-01",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-02",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-03",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-04",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-05",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-06",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-07",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-08",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-09",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-10",
+                "requests": 4,
+                "prompt": 44,
+                "completion": 1702,
+                "total": 1746,
+                "reused": 12
+            }
+        ],
+        "requests_total": 4,
+        "last_request_at": 1796922004.3505316,
+        "log_path": "/tmp/kvist-home/.local/state/openai-proxy/requests.jsonl"
+    },
+    "models": [
+        {
+            "id": "gpt-5",
+            "requests": 4,
+            "total": 1746
+        }
+    ],
+    "data": [
+        {
+            "id": "req_663b9c079fc6452892bc349c",
+            "time": 1796922004.3505316,
+            "iso": "2026-12-10T23:00:04+0600",
+            "model": "gpt-5",
+            "requested_model": "gpt-5",
+            "effort": "medium",
+            "mode": "mock",
+            "status": "ok",
+            "stream": false,
+            "interrupted": false,
+            "latency_ms": 0,
+            "messages": 1,
+            "tools": 0,
+            "tokens": {
+                "prompt": 11,
+                "completion": 546,
+                "total": 557,
+                "cached": null,
+                "matched": 4,
+                "reused": 4,
+                "new": 7,
+                "cache_source": "estimated"
+            },
+            "preview": "Say hello.",
+            "error": null
+        },
+        {
+            "id": "req_2c954d5eeb8f4f1e8a291518",
+            "time": 1796922004.3093677,
+            "iso": "2026-12-10T23:00:04+0600",
+            "model": "gpt-5",
+            "requested_model": "gpt-5",
+            "effort": "medium",
+            "mode": "mock",
+            "status": "ok",
+            "stream": false,
+            "interrupted": false,
+            "latency_ms": 0,
+            "messages": 1,
+            "tools": 0,
+            "tokens": {
+                "prompt": 11,
+                "completion": 64,
+                "total": 75,
+                "cached": null,
+                "matched": 4,
+                "reused": 4,
+                "new": 7,
+                "cache_source": "estimated"
+            },
+            "preview": "Say hello.",
+            "error": null
+        },
+        {
+            "id": "req_0ff8a8db9f894eee965180df",
+            "time": 1796922004.2596354,
+            "iso": "2026-12-10T23:00:04+0600",
+            "model": "gpt-5",
+            "requested_model": "gpt-5",
+            "effort": "medium",
+            "mode": "mock",
+            "status": "ok",
+            "stream": true,
+            "interrupted": false,
+            "latency_ms": 0,
+            "messages": 1,
+            "tools": 0,
+            "tokens": {
+                "prompt": 11,
+                "completion": 546,
+                "total": 557,
+                "cached": null,
+                "matched": 4,
+                "reused": 4,
+                "new": 7,
+                "cache_source": "estimated"
+            },
+            "preview": "Say hello.",
+            "error": null
+        },
+        {
+            "id": "req_95c5d174f7074cfba0512a7f",
+            "time": 1796922004.2170503,
+            "iso": "2026-12-10T23:00:04+0600",
+            "model": "gpt-5",
+            "requested_model": "gpt-5",
+            "effort": "medium",
+            "mode": "mock",
+            "status": "ok",
+            "stream": false,
+            "interrupted": false,
+            "latency_ms": 0,
+            "messages": 1,
+            "tools": 0,
+            "tokens": {
+                "prompt": 11,
+                "completion": 546,
+                "total": 557,
+                "cached": null,
+                "matched": 0,
+                "reused": 0,
+                "new": 11,
+                "cache_source": "estimated"
+            },
+            "preview": "Say hello.",
+            "error": null
+        }
+    ],
+    "total": 4,
+    "limit": 5,
+    "offset": 0
+}

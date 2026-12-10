@@ -1,0 +1,16 @@
+data: {"id": "chatcmpl-792ba98e229d4361a14bda13", "object": "chat.completion.chunk", "created": 1796922004, "model": "gpt-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null, "logprobs": null}]}
+
+data: {"id": "chatcmpl-792ba98e229d4361a14bda13", "object": "chat.completion.chunk", "created": 1796922004, "model": "gpt-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "[mock:gpt-5] effort=medium, messages=1.\nlast "}, "finish_reason": null, "logprobs": null}]}
+
+data: {"id": "chatcmpl-792ba98e229d4361a14bda13", "object": "chat.completion.chunk", "created": 1796922004, "model": "gpt-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "user text: 'Say hello.'\n"}, "finish_reason": null, "logprobs": null}]}
+
+data: {"id": "chatcmpl-792ba98e229d4361a14bda13", "object": "chat.completion.chunk", "created": 1796922004, "model": "gpt-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "answer generated locally by "}, "finish_reason": null, "logprobs": null}]}
+
+data: {"id": "chatcmpl-792ba98e229d4361a14bda13", "object": "chat.completion.chunk", "created": 1796922004, "model": "gpt-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "openai-proxy; no upstream was "}, "finish_reason": null, "logprobs": null}]}
+
+data: {"id": "chatcmpl-792ba98e229d4361a14bda13", "object": "chat.completion.chunk", "created": 1796922004, "model": "gpt-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "called."}, "finish_reason": null, "logprobs": null}]}
+
+data: {"id": "chatcmpl-792ba98e229d4361a14bda13", "object": "chat.completion.chunk", "created": 1796922004, "model": "gpt-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop", "logprobs": null}]}
+
+data: [DONE]
+

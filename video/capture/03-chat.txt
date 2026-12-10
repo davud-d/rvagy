@@ -1,0 +1,27 @@
+{
+    "id": "chatcmpl-df0e283c6ae64864830a0c3d",
+    "object": "chat.completion",
+    "created": 1796922004,
+    "model": "gpt-5",
+    "choices": [
+        {
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "[mock:gpt-5] effort=medium, messages=1.\nlast user text: 'Say hello.'\nanswer generated locally by openai-proxy; no upstream was called.",
+                "refusal": null
+            },
+            "finish_reason": "stop",
+            "logprobs": null
+        }
+    ],
+    "usage": {
+        "prompt_tokens": 11,
+        "completion_tokens": 546,
+        "total_tokens": 557,
+        "completion_tokens_details": {
+            "reasoning_tokens": 512
+        }
+    },
+    "system_fingerprint": "fp_mock_0001"
+}

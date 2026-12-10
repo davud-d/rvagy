@@ -1,0 +1,39 @@
+{
+    "mode": "mock",
+    "requests_served": 2,
+    "models": {
+        "gpt-5": {
+            "limit_requests": 500,
+            "remaining_requests": 498,
+            "reset_requests_in": 59.951538530003745,
+            "limit_tokens": 500000,
+            "remaining_tokens": 498886,
+            "reset_tokens_in": 59.951539230998605
+        },
+        "gpt-5-mini": {
+            "limit_requests": 1000,
+            "remaining_requests": 1000,
+            "reset_requests_in": 59.99999810599547,
+            "limit_tokens": 2000000,
+            "remaining_tokens": 2000000,
+            "reset_tokens_in": 59.99999805599509
+        },
+        "gpt-5-nano": {
+            "limit_requests": 2000,
+            "remaining_requests": 2000,
+            "reset_requests_in": 59.99999902799027,
+            "limit_tokens": 4000000,
+            "remaining_tokens": 4000000,
+            "reset_tokens_in": 59.99999876698712
+        },
+        "o4-mini": {
+            "limit_requests": 500,
+            "remaining_requests": 500,
+            "reset_requests_in": 59.99999916899833,
+            "limit_tokens": 500000,
+            "remaining_tokens": 500000,
+            "reset_tokens_in": 59.99999895801011
+        }
+    },
+    "upstream": {}
+}

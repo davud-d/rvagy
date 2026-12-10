@@ -1,0 +1,29 @@
+{
+    "object": "list",
+    "data": [
+        {
+            "id": "gpt-5",
+            "object": "model",
+            "created": 1754870400,
+            "owned_by": "openai"
+        },
+        {
+            "id": "gpt-5-mini",
+            "object": "model",
+            "created": 1754870400,
+            "owned_by": "openai"
+        },
+        {
+            "id": "gpt-5-nano",
+            "object": "model",
+            "created": 1754870400,
+            "owned_by": "openai"
+        },
+        {
+            "id": "o4-mini",
+            "object": "model",
+            "created": 1745020800,
+            "owned_by": "openai"
+        }
+    ]
+}

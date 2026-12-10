@@ -1,0 +1,18 @@
+{
+    "id": "msg_c4b93f13d49040a5a18ef8a1",
+    "type": "message",
+    "role": "assistant",
+    "model": "gpt-5",
+    "content": [
+        {
+            "type": "text",
+            "text": "[mock:gpt-5] effort=medium, messages=1.\nlast user text: 'Say hello.'\nanswer generated locally by openai-proxy; no upstream was called."
+        }
+    ],
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {
+        "input_tokens": 11,
+        "output_tokens": 64
+    }
+}

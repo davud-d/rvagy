@@ -1,0 +1,36 @@
+usage: openai_proxy [-h] [--host HOST] [--port PORT] [--api-key API_KEY]
+                    [--upstream UPSTREAM] [--upstream-key UPSTREAM_KEY]
+                    [--rpm-scale RPM_SCALE] [--tpm-scale TPM_SCALE]
+                    [--chunk-delay CHUNK_DELAY] [--antigravity]
+                    [--antigravity-base ANTIGRAVITY_BASE] [--project PROJECT]
+                    [--token-file TOKEN_FILE] [--log-file LOG_FILE] [--no-log]
+
+Local OpenAI-compatible proxy and Antigravity bridge.
+
+options:
+  -h, --help            show this help message and exit
+  --host HOST
+  --port PORT
+  --api-key API_KEY     require this key in Authorization: Bearer
+  --upstream UPSTREAM   base URL of a real OpenAI-compatible provider, e.g.
+                        https://api.openai.com
+  --upstream-key UPSTREAM_KEY
+                        upstream API key (defaults to $OPENAI_API_KEY)
+  --rpm-scale RPM_SCALE
+                        RPM limit multiplier
+  --tpm-scale TPM_SCALE
+                        TPM limit multiplier
+  --chunk-delay CHUNK_DELAY
+                        delay between SSE chunks, sec
+  --antigravity         enable Antigravity mode (Cloud Code Assist) using
+                        token from keyring
+  --antigravity-base ANTIGRAVITY_BASE
+                        Cloud Code Assist base URL (default https://daily-
+                        cloudcode-pa.googleapis.com)
+  --project PROJECT     GCP project ID (resolved via loadCodeAssist by
+                        default)
+  --token-file TOKEN_FILE
+                        load OAuth token JSON from file instead of keyring
+  --log-file LOG_FILE   append the dashboard request journal here (default:
+                        $XDG_STATE_HOME/openai-proxy/requests.jsonl)
+  --no-log              keep the request journal in memory only
