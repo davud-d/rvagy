@@ -2,7 +2,7 @@
     "object": "overview",
     "mode": "mock",
     "version": "0.1.0",
-    "server_time": 1796926082.0596519,
+    "server_time": 1796927949.2324922,
     "summary": {
         "today": {
             "date": "2026-12-11",
@@ -140,7 +140,7 @@
             }
         ],
         "requests_total": 4,
-        "last_request_at": 1796926082.0036054,
+        "last_request_at": 1796927949.175647,
         "log_path": "/tmp/kvist-home/.local/state/openai-proxy/requests.jsonl"
     },
     "models": [
@@ -152,9 +152,9 @@
     ],
     "data": [
         {
-            "id": "req_03fa84f81d664bc6b5c99335",
-            "time": 1796926082.0036054,
-            "iso": "2026-12-11T00:08:02+0600",
+            "id": "req_455dcb407ab64bf193ad7e7c",
+            "time": 1796927949.175647,
+            "iso": "2026-12-11T00:39:09+0600",
             "model": "claude-opus-5-5",
             "requested_model": "claude-opus-5-5",
             "effort": "medium",
@@ -179,9 +179,9 @@
             "error": null
         },
         {
-            "id": "req_5679b783d1054a07a84dc9f2",
-            "time": 1796926081.9598908,
-            "iso": "2026-12-11T00:08:01+0600",
+            "id": "req_9bb025359c3f4b4c88eb174d",
+            "time": 1796927949.1304748,
+            "iso": "2026-12-11T00:39:09+0600",
             "model": "claude-opus-5-5",
             "requested_model": "claude-opus-5-5",
             "effort": "medium",
@@ -206,9 +206,9 @@
             "error": null
         },
         {
-            "id": "req_84c0389326b34017a0bd89b5",
-            "time": 1796926081.9080913,
-            "iso": "2026-12-11T00:08:01+0600",
+            "id": "req_0fb8cf0834c54f4eaac414bb",
+            "time": 1796927949.0805218,
+            "iso": "2026-12-11T00:39:09+0600",
             "model": "claude-opus-5-5",
             "requested_model": "claude-opus-5-5",
             "effort": "medium",
@@ -233,9 +233,9 @@
             "error": null
         },
         {
-            "id": "req_30ba439b2d0741c3b4381324",
-            "time": 1796926081.861925,
-            "iso": "2026-12-11T00:08:01+0600",
+            "id": "req_106a36c1b80f4274acfc3403",
+            "time": 1796927949.0360432,
+            "iso": "2026-12-11T00:39:09+0600",
             "model": "claude-opus-5-5",
             "requested_model": "claude-opus-5-5",
             "effort": "medium",

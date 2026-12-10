@@ -38,7 +38,7 @@ are identical in both.
 | `POST /v1/chat/completions` | real response, `03-chat.txt` |
 | the SSE stream | real response, `04-stream.txt` |
 | dashboard and request window | Chromium screenshots of the mock server, `capture/dashboard*.png` (Russian) and `capture/dashboard-en*.png` (English) |
-| modes, `--antigravity`, `/v1/limits`, clients, errors | `README.md`, `docs/clients.ru.md`, `openai_proxy/README.md` |
+| modes, the default Antigravity bridge, `/v1/limits`, clients, errors | `README.md`, `docs/clients.ru.md`, `openai_proxy/README.md` |
 
 The capture scripts sit next to them: `capture/capture.sh` (server responses),
 `capture/serve_demo.sh` (fills the journal), `tools/capture_dashboard.py`
@@ -85,7 +85,7 @@ not on a bare card.
 | 0:45–0:54 | dashboard | the live screen: tokens, cache, chart, quota, models |
 | 0:54–1:01 | one request | prompts and tokens of a single request |
 | 1:01–1:10 | clients | `chat.py` from docs, three addresses for Claude Code, Codex, Kvist |
-| 1:10–1:17 | real models | `--antigravity` and what changes |
+| 1:10–1:17 | real models | the default Antigravity mode and what changes |
 | 1:17–1:24 | errors | 401 / 404 / 429 from `docs/clients.ru.md` |
 | 1:24–1:31 | next | four files and two safety notes |
 

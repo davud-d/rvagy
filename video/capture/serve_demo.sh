@@ -3,7 +3,7 @@
 # dashboard has something to show. Stays in the foreground.
 set -u
 cd "$(dirname "$0")/../.."
-python3 -m openai_proxy.server --log-file video/capture/demo-requests.jsonl &
+python3 -m openai_proxy.server --mock --log-file video/capture/demo-requests.jsonl &
 PID=$!
 trap 'kill $PID 2>/dev/null' EXIT
 BASE="http://127.0.0.1:8787"

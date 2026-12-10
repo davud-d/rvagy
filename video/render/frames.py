@@ -54,10 +54,10 @@ STRINGS = {
         "hook_t1": "модели agy",
         "hook_t2": "в любом OpenAI-клиенте",
         "hook_s1": "Python 3, только стандартная библиотека.",
-        "hook_s2": "Начать можно без аккаунта и без ключа.",
+        "hook_s2": "Без аккаунта: запусти с --mock — ответы помечены [mock:...].",
         "modes_title": "два режима на одном адресе",
-        "modes_l1": "mock отвечает сам и помечает ответы [mock:...].",
-        "modes_l2": "antigravity идёт в твой аккаунт agy: токен берётся из keyring.",
+        "modes_l1": "mock (--mock) отвечает сам и помечает ответы [mock:...].",
+        "modes_l2": "antigravity — по умолчанию: идёт в твой аккаунт agy, токен из keyring.",
         "modes_note": "поле mode в ответе говорит, кто ответил.",
         "catalog_title": "каталог моделей",
         "catalog_sub": "GET /v1/models — тот же формат ответа, что у OpenAI.",
@@ -67,7 +67,7 @@ STRINGS = {
         "stream_sub": "\"stream\": true и -N у curl: текст приходит кусками, конец — data: [DONE].",
         "dash_title": "дашборд",
         "dash_lines": ["запросы с токенами", "кэш и график за 14 дней",
-                       "квоты — только с --antigravity", "модели: клик копирует"],
+                       "квоты аккаунта: 5h и weekly", "модели: клик копирует"],
         "request_title": "один запрос",
         "request_lines": ["системный промпт", "промпт пользователя",
                           "ответ модели", "токены и задержка"],
@@ -81,7 +81,7 @@ STRINGS = {
             ("Kvist", "/provider, провайдер rvagy, ключ local"),
         ],
         "live_title": "настоящие модели",
-        "live_l1": "Нужны agy и secret-tool (libsecret), вход — через agy.",
+        "live_l1": "Так сервер работает по умолчанию: нужны agy и secret-tool (libsecret).",
         "live_l2": "Мост читает OAuth-токен из keyring и говорит с Cloud Code Assist.",
         "live_notes": ["каталог: fetchAvailableModels + agy models",
                        "reasoning_effort → суффикс модели -low … -max",
@@ -111,10 +111,10 @@ STRINGS = {
         "hook_t1": "agy models",
         "hook_t2": "in any OpenAI client",
         "hook_s1": "Python 3, standard library only.",
-        "hook_s2": "Start without an account or a key.",
+        "hook_s2": "No account: run with --mock, replies are tagged [mock:...].",
         "modes_title": "two modes, one address",
-        "modes_l1": "mock answers by itself and tags every reply [mock:...].",
-        "modes_l2": "antigravity goes to your agy account: the token comes from the keyring.",
+        "modes_l1": "mock (--mock) answers by itself and tags every reply [mock:...].",
+        "modes_l2": "antigravity is the default: it goes to your agy account, token from the keyring.",
         "modes_note": "the mode field in the reply says who answered.",
         "catalog_title": "model catalog",
         "catalog_sub": "GET /v1/models — the same response shape as OpenAI.",
@@ -124,7 +124,7 @@ STRINGS = {
         "stream_sub": "\"stream\": true and -N for curl: text arrives in pieces, the end is data: [DONE].",
         "dash_title": "dashboard",
         "dash_lines": ["requests with tokens", "cache reuse and a 14-day chart",
-                       "quota — only with --antigravity", "models: a click copies the id"],
+                       "quota: 5h and weekly windows", "models: a click copies the id"],
         "request_title": "one request",
         "request_lines": ["system prompt", "user prompt",
                           "the model's answer", "tokens and latency"],
@@ -138,7 +138,7 @@ STRINGS = {
             ("Kvist", "/provider, provider rvagy, key local"),
         ],
         "live_title": "real models",
-        "live_l1": "Needs agy and secret-tool (libsecret); sign in with agy.",
+        "live_l1": "This is the default mode: it needs agy and secret-tool (libsecret).",
         "live_l2": "The bridge reads the OAuth token from the keyring and talks to Cloud Code Assist.",
         "live_notes": ["catalog: fetchAvailableModels + agy models",
                        "reasoning_effort → the model id suffix -low … -max",
@@ -331,6 +331,16 @@ STREAM = read_lines("04-stream.txt")
 DASH = Image.open(os.path.join(CAP, T["shot_main"])).convert("RGB")
 DASH_REQ = Image.open(os.path.join(CAP, T["shot_request"])).convert("RGB")
 
+_scaled = {}
+
+
+def scaled(image, nw, nh):
+    """Resize a screenshot once; every frame pastes the same pixels."""
+    key = (id(image), nw, nh)
+    if key not in _scaled:
+        _scaled[key] = image.resize((nw, nh), Image.LANCZOS)
+    return _scaled[key]
+
 
 # ---------------------------------------------------------------- scenes
 
@@ -354,7 +364,7 @@ def s_hook(d, img, t):
     box = (M, 580, CW, 400)
     panel(d, box, "terminal")
     plan = build_plan([
-        ("cmd", "python3 -m openai_proxy.server"),
+        ("cmd", "python3 -m openai_proxy.server --mock"),
         ("out", START[0]),
         ("out", START[1]),
     ], CW - 72, start=0.25)
@@ -445,7 +455,7 @@ def window(d, img, box, url, image):
     scale = min(iw / image.width, ih / image.height)
     nw, nh = int(image.width * scale), int(image.height * scale)
     ox, oy = ix + (iw - nw) // 2, iy + (ih - nh) // 2
-    img.paste(image.resize((nw, nh), Image.LANCZOS), (ox, oy))
+    img.paste(scaled(image, nw, nh), (ox, oy))
 
 
 @scene(9)
@@ -530,7 +540,7 @@ def s_live(d, img, t):
     box = (M, 370, CW, 260)
     panel(d, box, "terminal")
     plan = build_plan([
-        ("cmd", "python3 -m openai_proxy.server --antigravity"),
+        ("cmd", "python3 -m openai_proxy.server"),
     ], CW - 72, start=0.3)
     draw_terminal(d, box, plan, t)
     for i, note in enumerate(T["live_notes"]):
@@ -613,8 +623,10 @@ def main():
         return
 
     total = int(total_duration() * FPS)
+    first = int(arg("--from", "0"))
+    count = int(arg("--count", str(total - first)))
     out = sys.stdout.buffer
-    for n in range(total):
+    for n in range(first, min(total, first + count)):
         out.write(render(n / FPS).tobytes())
 
 

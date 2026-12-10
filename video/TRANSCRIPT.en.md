@@ -8,20 +8,20 @@ Russian edition is in `TRANSCRIPT.md`.
 
 > rvagy · a local server that speaks OpenAI
 > agy models / in any OpenAI client
-> Python 3, standard library only. Start without an account or a key.
+> Python 3, standard library only. No account: run with --mock, replies are tagged [mock:...].
 
 Terminal:
 
 ```
-$ python3 -m openai_proxy.server
+$ python3 -m openai_proxy.server --mock
 openai-proxy 0.1.0 on http://127.0.0.1:8787 (mock)
 dashboard: http://127.0.0.1:8787/
 ```
 
 ## 0:06 — two modes, one address
 
-> mock answers by itself and tags every reply [mock:...].
-> antigravity goes to your agy account: the token comes from the keyring.
+> mock (--mock) answers by itself and tags every reply [mock:...].
+> antigravity is the default: it goes to your agy account, token from the keyring.
 
 ```
 $ curl -fsS http://127.0.0.1:8787/healthz
@@ -64,8 +64,7 @@ The real stream follows: `chat.completion.chunk`, pieces in
 
 ## 0:45 — dashboard
 
-> requests with tokens · cache reuse and a 14-day chart · quota — only with
-> --antigravity · models: a click copies the id · 127.0.0.1:8787
+> requests with tokens · cache reuse and a 14-day chart · quota: 5h and weekly windows · models: a click copies the id · 127.0.0.1:8787
 
 The screen behind the text is the dashboard's English layout, captured from the
 mock server.
@@ -88,11 +87,11 @@ addresses:
 
 ## 1:10 — real models
 
-> Needs agy and secret-tool (libsecret); sign in with agy.
+> This is the default mode: it needs agy and secret-tool (libsecret).
 > The bridge reads the OAuth token from the keyring and talks to Cloud Code Assist.
 
 ```
-$ python3 -m openai_proxy.server --antigravity
+$ python3 -m openai_proxy.server
 ```
 
 > catalog: fetchAvailableModels + agy models

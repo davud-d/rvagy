@@ -36,11 +36,11 @@ Then render and check each edition:
 ```sh
 python3 video/render/frames.py | ffmpeg -y -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 25 -i - \
   -vf 'scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709' \
-  -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -movflags +faststart video/out/rvagy-guide.mp4
+  -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -movflags +faststart video/out/rvagy-guide.mp4
 
 python3 video/render/frames.py --lang en | ffmpeg -y -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 25 -i - \
   -vf 'scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709' \
-  -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -movflags +faststart video/out/rvagy-guide-en.mp4
+  -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -movflags +faststart video/out/rvagy-guide-en.mp4
 
 python3 video/tools/verify.py
 python3 video/tools/verify.py rvagy-guide-en.mp4
@@ -52,6 +52,10 @@ A single frame, while working on a scene:
 python3 video/render/frames.py --frame 62 --lang en --out video/out/preview.png
 ```
 
+`frames.py` also takes `--from N --count M`: on a machine with a CPU cap a
+render can be split into chunks with identical encoder settings and joined
+with `ffmpeg -f concat -i list.txt -c copy`.
+
 ## Fonts
 
 Inter is licensed under the SIL Open Font License 1.1, JetBrains Mono under the
@@ -61,6 +65,5 @@ same licence. Both are copied unchanged from the system packages.
 
 Everything on screen comes from the mock server (`python3 -m openai_proxy.server --mock`)
 or from the repository text. The dashboard screenshots were taken from that mock
-server in both of its languages, not from a live account; the `--antigravity`
-scene shows only the command and the documented behaviour, because it needs a
-token.
+server in both of its languages, not from a live account; the live-mode scene
+shows only the command and the documented behaviour, because it needs a token.

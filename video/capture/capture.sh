@@ -6,7 +6,7 @@ OUT="$(dirname "$0")"
 PORT=8787
 BASE="http://127.0.0.1:${PORT}"
 
-python3 -m openai_proxy.server --port "$PORT" > "$OUT/00-server-start.txt" 2>&1 &
+python3 -m openai_proxy.server --mock --port "$PORT" > "$OUT/00-server-start.txt" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null' EXIT
 for _ in $(seq 1 100); do

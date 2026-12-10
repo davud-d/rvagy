@@ -1,16 +1,16 @@
-data: {"id": "chatcmpl-c19e1e9921b0429c86fe3022", "object": "chat.completion.chunk", "created": 1796926081, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null, "logprobs": null}]}
+data: {"id": "chatcmpl-326308d9023a42f7b8964457", "object": "chat.completion.chunk", "created": 1796927949, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null, "logprobs": null}]}
 
-data: {"id": "chatcmpl-c19e1e9921b0429c86fe3022", "object": "chat.completion.chunk", "created": 1796926081, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "[mock:claude-opus-5-5] effort=medium, messages=1.\nlast "}, "finish_reason": null, "logprobs": null}]}
+data: {"id": "chatcmpl-326308d9023a42f7b8964457", "object": "chat.completion.chunk", "created": 1796927949, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "[mock:claude-opus-5-5] effort=medium, messages=1.\nlast "}, "finish_reason": null, "logprobs": null}]}
 
-data: {"id": "chatcmpl-c19e1e9921b0429c86fe3022", "object": "chat.completion.chunk", "created": 1796926081, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "user text: 'Say hello.'\n"}, "finish_reason": null, "logprobs": null}]}
+data: {"id": "chatcmpl-326308d9023a42f7b8964457", "object": "chat.completion.chunk", "created": 1796927949, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "user text: 'Say hello.'\n"}, "finish_reason": null, "logprobs": null}]}
 
-data: {"id": "chatcmpl-c19e1e9921b0429c86fe3022", "object": "chat.completion.chunk", "created": 1796926081, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "answer generated locally by "}, "finish_reason": null, "logprobs": null}]}
+data: {"id": "chatcmpl-326308d9023a42f7b8964457", "object": "chat.completion.chunk", "created": 1796927949, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "answer generated locally by "}, "finish_reason": null, "logprobs": null}]}
 
-data: {"id": "chatcmpl-c19e1e9921b0429c86fe3022", "object": "chat.completion.chunk", "created": 1796926081, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "openai-proxy; no upstream was "}, "finish_reason": null, "logprobs": null}]}
+data: {"id": "chatcmpl-326308d9023a42f7b8964457", "object": "chat.completion.chunk", "created": 1796927949, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "openai-proxy; no upstream was "}, "finish_reason": null, "logprobs": null}]}
 
-data: {"id": "chatcmpl-c19e1e9921b0429c86fe3022", "object": "chat.completion.chunk", "created": 1796926081, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "called."}, "finish_reason": null, "logprobs": null}]}
+data: {"id": "chatcmpl-326308d9023a42f7b8964457", "object": "chat.completion.chunk", "created": 1796927949, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {"content": "called."}, "finish_reason": null, "logprobs": null}]}
 
-data: {"id": "chatcmpl-c19e1e9921b0429c86fe3022", "object": "chat.completion.chunk", "created": 1796926081, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop", "logprobs": null}]}
+data: {"id": "chatcmpl-326308d9023a42f7b8964457", "object": "chat.completion.chunk", "created": 1796927949, "model": "claude-opus-5-5", "system_fingerprint": "fp_mock_0001", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop", "logprobs": null}]}
 
 data: [DONE]
 

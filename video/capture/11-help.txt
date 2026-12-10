@@ -1,7 +1,7 @@
 usage: openai_proxy [-h] [--host HOST] [--port PORT] [--api-key API_KEY]
                     [--upstream UPSTREAM] [--upstream-key UPSTREAM_KEY]
                     [--rpm-scale RPM_SCALE] [--tpm-scale TPM_SCALE]
-                    [--chunk-delay CHUNK_DELAY] [--antigravity]
+                    [--chunk-delay CHUNK_DELAY] [--mock] [--antigravity]
                     [--antigravity-base ANTIGRAVITY_BASE] [--project PROJECT]
                     [--token-file TOKEN_FILE] [--log-file LOG_FILE] [--no-log]
 
@@ -22,8 +22,8 @@ options:
                         TPM limit multiplier
   --chunk-delay CHUNK_DELAY
                         delay between SSE chunks, sec
-  --antigravity         enable Antigravity mode (Cloud Code Assist) using
-                        token from keyring
+  --mock                mock mode: deterministic replies, no live calls
+  --antigravity         Antigravity mode (the default; kept for compatibility)
   --antigravity-base ANTIGRAVITY_BASE
                         Cloud Code Assist base URL (default https://daily-
                         cloudcode-pa.googleapis.com)

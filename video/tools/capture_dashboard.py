@@ -172,7 +172,7 @@ def main():
         shutil.rmtree(PROFILE, ignore_errors=True)
 
     server = subprocess.Popen(
-        [sys.executable, "-m", "openai_proxy.server", "--port", str(PORT),
+        [sys.executable, "-m", "openai_proxy.server", "--mock", "--port", str(PORT),
          "--log-file", "video/capture/demo-requests.jsonl"],
         cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )

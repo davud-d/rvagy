@@ -5,34 +5,34 @@
         "claude-opus-5-5": {
             "limit_requests": 500,
             "remaining_requests": 498,
-            "reset_requests_in": 59.94798778000404,
+            "reset_requests_in": 59.94930799100257,
             "limit_tokens": 500000,
             "remaining_tokens": 498882,
-            "reset_tokens_in": 59.94798872100364
+            "reset_tokens_in": 59.94930866199138
         },
         "claude-sonnet-5-5": {
             "limit_requests": 1000,
             "remaining_requests": 1000,
-            "reset_requests_in": 59.999998547005816,
+            "reset_requests_in": 59.99999833700713,
             "limit_tokens": 2000000,
             "remaining_tokens": 2000000,
-            "reset_tokens_in": 59.99999843700789
+            "reset_tokens_in": 59.99999824698898
         },
         "gemini-4-neon": {
             "limit_requests": 1000,
             "remaining_requests": 1000,
-            "reset_requests_in": 59.999999117993866,
+            "reset_requests_in": 59.99999902799027,
             "limit_tokens": 2000000,
             "remaining_tokens": 2000000,
-            "reset_tokens_in": 59.999998868006514
+            "reset_tokens_in": 59.99999874699279
         },
         "gemini-4-hydrogen": {
             "limit_requests": 2000,
             "remaining_requests": 2000,
-            "reset_requests_in": 59.99999920799746,
+            "reset_requests_in": 59.9999991079967,
             "limit_tokens": 4000000,
             "remaining_tokens": 4000000,
-            "reset_tokens_in": 59.99999903900607
+            "reset_tokens_in": 59.99999894799839
         }
     },
     "upstream": {}
