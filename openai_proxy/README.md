@@ -4,20 +4,20 @@ A local OpenAI-compatible server built solely on the Python standard library.
 Lets any client (SDK, coding agent, script) talk to a familiar OpenAI provider:
 the same endpoints, `usage`, `x-ratelimit-*` headers, SSE streaming, and
 `reasoning_effort`, including bridging a Google AI / Antigravity (`agy`)
-subscription via `--antigravity`.
+subscription by default.
 
 ```sh
 python3 -m openai_proxy.server --port 8787
 ```
 
-By default it runs in `mock` mode: the server tracks tokens and rate limits
-itself and replies with deterministic text tagged `[mock:...]` so test
-responses cannot be mistaken for real ones.
+By default it runs in `antigravity` mode: requests go to your `agy` account
+through Cloud Code Assist and spend its quota. `--mock` runs a deterministic
+mock instead: the server tracks tokens and rate limits itself and replies with
+text tagged `[mock:...]` so test responses cannot be mistaken for real ones.
 
 Default listen address is `127.0.0.1:8787` (`--host`, `--port`). Three modes
-are available: `mock`, `--upstream` (proxy to any OpenAI-compatible API), and
-`--antigravity` (live Antigravity Cloud Code Assist bridge using your keyring
-token).
+are available: `antigravity` (default, live bridge using your keyring token),
+`--mock`, and `--upstream` (proxy to any OpenAI-compatible API).
 
 ## Endpoints
 
@@ -29,12 +29,12 @@ token).
 | `POST /v1/messages` | Anthropic Messages protocol, including `tool_use` and SSE |
 | `POST /v1/messages/count_tokens` | Estimated `input_tokens` for a Messages request |
 | `POST /v1/responses` | OpenAI Responses protocol, including `function_call` and SSE |
-| `GET /v1/limits` | Account quota: model groups, `5h` and `weekly` windows (`--antigravity`) |
+| `GET /v1/limits` | Account quota: model groups, `5h` and `weekly` windows (Antigravity mode) |
 | `GET /mock/limits` | Rate-limit counters (not part of the OpenAI API) |
 | `GET /` | Browser dashboard: requests, tokens, quota (ru/en) |
 | `GET /dashboard/api/overview` | Dashboard JSON: summary, daily totals, filtered list |
 | `GET /dashboard/api/requests/{id}` | One request: prompts, response, usage, error |
-| `GET /dashboard/api/limits` | Quota for the dashboard, `available: false` outside `--antigravity` |
+| `GET /dashboard/api/limits` | Quota for the dashboard, `available: false` in mock mode |
 | `GET /healthz` | Server mode and version |
 
 ## Response Headers
@@ -60,7 +60,7 @@ matching OpenAI's format.
 The mock catalog lives in `MODELS` inside `server.py`: id, context window,
 allowed `reasoning_effort` levels, and rpm/tpm limits. The IDs are the ones
 Antigravity serves, without the effort suffix the bridge appends, so a client
-configured against the mock keeps the same model name in `--antigravity` mode;
+configured against the mock keeps the same model name in Antigravity mode;
 `owned_by` names the model family. Context windows, rate limits and `created`
 stamps are placeholders (500 rpm / 500k tpm for `claude-opus-5-5`) and easy to
 adjust.
@@ -76,10 +76,11 @@ dependency, so treat mock counts as approximations.
 ## Antigravity Mode
 
 ```sh
-python3 -m openai_proxy.server --antigravity
+python3 -m openai_proxy.server
 ```
 
-Reads the OAuth token from the same system keyring entry used by `agy`
+This is the default mode. The server reads the OAuth token from the same
+system keyring entry used by `agy`
 (`service=gemini`, `username=antigravity`), refreshes expired tokens, and
 translates requests into the internal Cloud Code Assist API:
 `/v1internal:loadCodeAssist`, `:fetchAvailableModels`, `:generateContent`,
@@ -175,7 +176,7 @@ covers `instructions`, `input` as a string or as items (`message`,
 `max_output_tokens`, `text.format` and `reasoning.effort`, and streams the
 `response.*` event sequence.
 
-Both work in `mock` and `--antigravity` mode; in `--upstream` mode `/v1/*` is
+Both work in `antigravity` and `--mock` mode; in `--upstream` mode `/v1/*` is
 forwarded verbatim, so these routes stay unavailable there. With `--api-key`,
 Anthropic clients may send the key in `x-api-key` as well as in
 `Authorization: Bearer`, and errors come back in the Anthropic envelope.
@@ -229,7 +230,8 @@ supplied via `$OPENAI_API_KEY`.
 | `--upstream-key` | API key for upstream |
 | `--rpm-scale`, `--tpm-scale` | Limit multipliers (useful for testing 429) |
 | `--chunk-delay` | Delay between SSE chunks in seconds |
-| `--antigravity` | Antigravity mode: load OAuth token from keyring |
+| `--mock` | Mock mode: deterministic replies, no live calls |
+| `--antigravity` | Antigravity mode (default); kept as a compatibility alias |
 | `--antigravity-base` | Override Cloud Code Assist base URL |
 | `--project` | GCP project ID; resolved via `loadCodeAssist` by default |
 | `--token-file` | Read OAuth token JSON from file instead of keyring |

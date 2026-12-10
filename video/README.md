@@ -59,7 +59,7 @@ same licence. Both are copied unchanged from the system packages.
 
 ## A note on the material
 
-Everything on screen comes from the mock server (`python3 -m openai_proxy.server`)
+Everything on screen comes from the mock server (`python3 -m openai_proxy.server --mock`)
 or from the repository text. The dashboard screenshots were taken from that mock
 server in both of its languages, not from a live account; the `--antigravity`
 scene shows only the command and the documented behaviour, because it needs a

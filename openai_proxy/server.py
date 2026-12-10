@@ -2,8 +2,8 @@
 
 Implements `/v1/models` and `/v1/chat/completions` with usage,
 `x-ratelimit-*` headers, SSE streaming, and `reasoning_effort`.
-Runs in `mock` mode by default; `--upstream` proxies to a real provider and
-records its rate limits; `--antigravity` bridges Cloud Code Assist.
+Bridges Antigravity's Cloud Code Assist by default; `--mock` serves
+deterministic replies and `--upstream` proxies to a real provider.
 
     python3 -m openai_proxy.server --port 8787
     python3 -m openai_proxy.server --upstream https://api.openai.com \\
@@ -1836,9 +1836,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tpm-scale", type=float, default=1.0, help="TPM limit multiplier")
     parser.add_argument("--chunk-delay", type=float, default=0.0, help="delay between SSE chunks, sec")
     parser.add_argument(
+        "--mock",
+        action="store_true",
+        help="mock mode: deterministic replies, no live calls",
+    )
+    parser.add_argument(
         "--antigravity",
         action="store_true",
-        help="enable Antigravity mode (Cloud Code Assist) using token from keyring",
+        help="Antigravity mode (the default; kept for compatibility)",
     )
     parser.add_argument(
         "--antigravity-base",
@@ -1864,6 +1869,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # Antigravity is the default backend; --mock and --upstream select the
+    # other two modes. --antigravity stays as an alias for older commands.
+    antigravity = not (args.mock or args.upstream)
     config = Config(
         api_key=args.api_key or os.environ.get("OPENAI_PROXY_KEY"),
         upstream=args.upstream or os.environ.get("OPENAI_UPSTREAM"),
@@ -1871,7 +1879,7 @@ def main(argv: list[str] | None = None) -> int:
         rpm_scale=args.rpm_scale,
         tpm_scale=args.tpm_scale,
         chunk_delay=args.chunk_delay,
-        antigravity=args.antigravity,
+        antigravity=antigravity,
         antigravity_base=args.antigravity_base,
         project=args.project,
         token_file=args.token_file,
@@ -1879,7 +1887,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.no_log
         else (args.log_file or os.environ.get("OPENAI_PROXY_LOG") or default_log_path()),
         # In live mode, `/v1/models` is merged with the CLI's own model list.
-        cli_models=load_cli_models if args.antigravity else None,
+        cli_models=load_cli_models if antigravity else None,
     )
     server = make_server(args.host, args.port, config)
     host, port = server.server_address[:2]
