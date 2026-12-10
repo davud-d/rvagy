@@ -48,7 +48,7 @@
   :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 7px; }
   ::selection { background: rgba(255, 255, 255, .2); }
   [hidden] { display: none !important; }
-  .wrap { width: min(1180px, 100%); margin-inline: auto; padding-inline: clamp(16px, 4vw, 32px); }
+  .wrap { width: min(1560px, 100%); margin-inline: auto; padding-inline: clamp(16px, 3vw, 32px); }
   .muted { color: var(--muted); }
 
   /* header */
@@ -88,7 +88,7 @@
   .icon-btn.off { color: var(--faint); }
 
   /* summary cards */
-  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 26px 0 14px; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .stat {
     padding: 15px 18px 14px; border: 1px solid var(--border); border-radius: var(--radius);
     background: var(--surface); box-shadow: var(--shadow); min-width: 0;
@@ -103,7 +103,11 @@
   .stat .sub .note { color: var(--faint); }
 
   /* panels */
-  .mid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  /* two columns: charts, quota and models on the left; the request feed on the
+     right stays in view while the left side scrolls */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 14px; margin-top: 22px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .col-right { position: sticky; top: 76px; height: calc(100vh - 90px); min-height: 420px; }
   .panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); min-width: 0; }
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 14px 18px 0; }
   .panel-title { font-size: 12.5px; font-weight: 600; }
@@ -116,7 +120,7 @@
   .sw.reused, .bar-seg.reused, .tbar .reused { background: var(--bar-reused); }
   .sw.new, .bar-seg.new, .tbar .new { background: var(--bar-new); }
   .sw.completion, .bar-seg.completion, .tbar .completion { background: var(--bar-completion); }
-  .chart { height: 132px; padding: 0 18px; }
+  .chart { height: 132px; padding: 0 18px; margin-top: 4px; }
   .bars { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; height: 100%; align-items: end; }
   .bar {
     display: flex; flex-direction: column-reverse; justify-content: flex-start;
@@ -163,7 +167,9 @@
   .quota-empty .quota-error { color: var(--text); font-size: 10.5px; overflow-wrap: anywhere; }
 
   /* requests */
-  .requests { margin-top: 14px; }
+  .requests { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .requests > * { flex: none; }
+  .requests .rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
   .requests .panel-head { padding-bottom: 12px; }
   .toolbar { display: flex; align-items: center; gap: 8px; padding: 0 18px 12px; flex-wrap: wrap; }
   .search { position: relative; flex: 1 1 200px; min-width: 150px; }
@@ -252,6 +258,27 @@
   .skeleton-row .sk { height: 14px; }
   .skeleton-row .sk.wide { height: 18px; }
 
+  /* models: one click copies an id */
+  .models .toolbar { padding-top: 12px; }
+  .models-body { padding: 0 0 8px; }
+  .models-body .toolbar { padding-bottom: 8px; }
+  .model-list { max-height: 340px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; padding: 0 10px; }
+  .model-row {
+    width: 100%; display: flex; align-items: center; gap: 10px; text-align: left;
+    padding: 6px 8px; border-radius: 8px; min-width: 0;
+    transition: background var(--dur) var(--ease);
+  }
+  .model-row:hover { background: var(--press); }
+  .model-row:active { background: var(--press); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .85); }
+  .model-row .gicon { width: 24px; height: 24px; border-radius: 7px; }
+  .model-row .gicon svg { width: 13px; height: 13px; }
+  .model-row code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model-copy { font-size: 10.5px; color: var(--faint); flex: none; transition: color var(--dur) var(--ease); }
+  .model-row:hover .model-copy { color: var(--text); }
+  .model-row.base { width: calc(100% - 20px); margin: 0 10px 8px; border: 1px solid var(--border); background: var(--surface-2); padding: 8px 10px; }
+  .model-row.base:hover { background: var(--press); border-color: var(--border-strong); }
+  .models-note { padding: 14px 18px 10px; font-size: 12px; color: var(--muted); }
+
   /* footer */
   .foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 20px; font-size: 10.5px; color: var(--faint); flex-wrap: wrap; }
   #footLeft { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70%; }
@@ -265,12 +292,16 @@
   body.open { overflow: hidden; }
   body.open .scrim { opacity: 1; pointer-events: auto; }
   .drawer {
-    position: fixed; top: 0; right: 0; z-index: 50; height: 100%; width: min(620px, 94vw);
+    position: fixed; top: 50%; left: 50%; z-index: 50;
+    width: min(900px, calc(100vw - 32px)); height: min(86vh, 900px);
     display: flex; flex-direction: column; background: var(--surface);
-    border-left: 1px solid var(--border); box-shadow: -24px 0 60px -40px rgba(0, 0, 0, .6);
-    transform: translateX(102%); transition: transform var(--dur) var(--ease);
+    border: 1px solid var(--border-strong); border-radius: 14px; overflow: hidden;
+    box-shadow: 0 30px 90px -20px rgba(0, 0, 0, .9);
+    opacity: 0; pointer-events: none;
+    transform: translate(-50%, -48%) scale(.98);
+    transition: transform var(--dur) var(--ease), opacity var(--dur) var(--ease);
   }
-  body.open .drawer { transform: none; }
+  body.open .drawer { transform: translate(-50%, -50%); opacity: 1; pointer-events: auto; }
   .drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 20px 22px 14px; border-bottom: 1px solid var(--border); }
   .eyebrow { font-size: 10px; color: var(--faint); margin-bottom: 3px; }
   .drawer h2 { margin: 0; font-family: var(--mono); font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
@@ -289,7 +320,7 @@
   .block pre {
     margin: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 9px;
     background: var(--surface-2); font-family: var(--mono); font-size: 11px; line-height: 1.55;
-    white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto;
+    white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow: auto;
   }
   .block pre.muted-block { color: var(--faint); }
   .block pre.error-text { border-color: var(--border-strong); color: var(--text); background: var(--press); }
@@ -330,8 +361,9 @@
   .lock-error { margin-top: 9px; font-size: 11px; color: var(--text); }
 
   @media (max-width: 980px) {
-    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .mid { grid-template-columns: 1fr; }
+    .layout { grid-template-columns: 1fr; }
+    .col-right { position: static; height: auto; min-height: 0; }
+    .requests .rows { max-height: 70vh; }
   }
   @media (max-width: 700px) {
     .row-head, .req-row { grid-template-columns: 64px minmax(0, 1fr) 96px 18px; gap: 10px; }
@@ -373,9 +405,10 @@
 </header>
 
 <main class="wrap">
-  <section class="stats" id="stats" aria-label="summary"></section>
+<div class="layout">
+  <div class="col col-left">
+    <section class="stats" id="stats" aria-label="summary"></section>
 
-  <div class="mid">
     <section class="panel" aria-label="daily tokens">
       <div class="panel-head">
         <div>
@@ -399,8 +432,29 @@
       </div>
       <div class="quota-body" id="quotaBody"></div>
     </section>
+
+    <section class="panel models" aria-label="models">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title" data-i18n="models">models</div>
+          <div class="panel-sub" data-i18n="models_hint">click a line to copy</div>
+        </div>
+        <div class="panel-sub" id="modelsCount"></div>
+      </div>
+      <div class="models-body">
+        <div class="toolbar">
+          <label class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="modelSearch" type="search" data-i18n-placeholder="models_search" placeholder="filter models" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <button class="model-row base" id="baseUrlRow" type="button"></button>
+        <div class="model-list" id="modelList"></div>
+      </div>
+    </section>
   </div>
 
+  <div class="col col-right">
   <section class="panel requests" aria-label="requests">
     <div class="panel-head">
       <div>
@@ -420,6 +474,8 @@
     <div class="row-head" id="rowHead" aria-hidden="true"></div>
     <div class="rows" id="rows"></div>
   </section>
+  </div>
+</div>
 
   <footer class="foot">
     <span id="footLeft"></span>
@@ -569,6 +625,12 @@
       journal: "journal",
       memory_only: "in memory only",
       version: "version",
+      models: "models",
+      models_hint: "click a line to copy",
+      models_search: "filter models",
+      models_empty: "no models to show",
+      models_unavailable: "could not load the model list",
+      base_url: "base url",
     },
     ru: {
       dashboard: "дашборд",
@@ -680,6 +742,12 @@
       journal: "журнал",
       memory_only: "только в памяти",
       version: "версия",
+      models: "модели",
+      models_hint: "клик по строке копирует",
+      models_search: "фильтр по моделям",
+      models_empty: "моделей нет",
+      models_unavailable: "не удалось загрузить список моделей",
+      base_url: "base url",
     },
   };
 
@@ -708,6 +776,7 @@
     apiKey: sessionStorage.getItem("rvagy.key") || "",
     drawerOpen: false,
     currentId: null,
+    modelIds: null,
     lastFocus: null,
   };
 
@@ -846,6 +915,8 @@
     liveBtn.classList.toggle("off", !state.live);
 
     renderStatusFilter();
+    renderBaseUrl();
+    renderModelList();
     $("#rowHead").replaceChildren(
       el("span", null, t("col_time")),
       el("span", null, t("col_model")),
@@ -1243,6 +1314,68 @@
     }
   }
 
+  function modelKind(id) {
+    const text = String(id || "").toLowerCase();
+    if (text.includes("gemini")) return { html: GEMINI_ICON, cls: "gemini" };
+    if (text.includes("claude")) return { html: CLAUDE_ICON, cls: "claude" };
+    return { html: GENERIC_ICON, cls: "other" };
+  }
+
+  function renderModelList() {
+    const list = $("#modelList");
+    const needle = ($("#modelSearch").value || "").trim().toLowerCase();
+    list.replaceChildren();
+    const all = state.modelIds;
+    if (all === null) {
+      list.append(el("div", "models-note", t("loading")));
+      $("#modelsCount").textContent = "";
+      return;
+    }
+    if (all === false) {
+      list.append(el("div", "models-note", t("models_unavailable")));
+      $("#modelsCount").textContent = "";
+      return;
+    }
+    const shown = all.filter(id => id.toLowerCase().includes(needle));
+    $("#modelsCount").textContent = needle ? t("shown", { shown: num(shown.length), total: num(all.length) }) : num(all.length);
+    if (!shown.length) {
+      list.append(el("div", "models-note", t("models_empty")));
+      return;
+    }
+    shown.forEach(id => {
+      const row = el("button", "model-row");
+      row.type = "button";
+      row.title = id;
+      const kind = modelKind(id);
+      const icon = el("span", "gicon " + kind.cls);
+      icon.innerHTML = kind.html;
+      row.append(icon, el("code", null, id), el("span", "model-copy", t("copy")));
+      row.addEventListener("click", () => copyText(id, row.querySelector(".model-copy")));
+      list.append(row);
+    });
+  }
+
+  function renderBaseUrl() {
+    const url = location.origin + "/v1";
+    const row = $("#baseUrlRow");
+    row.replaceChildren(el("span", "model-kind-label muted", t("base_url")), el("code", null, url), el("span", "model-copy", t("copy")));
+    row.onclick = () => copyText(url, row.querySelector(".model-copy"));
+  }
+
+  async function loadModels() {
+    try {
+      const payload = await api("/v1/models");
+      state.modelIds = ((payload && payload.data) || []).map(item => item.id).filter(Boolean);
+    } catch (error) {
+      if (error && error.auth) {
+        showLock();
+        return;
+      }
+      if (state.modelIds === null) state.modelIds = false;
+    }
+    renderModelList();
+  }
+
   function renderFooter(data) {
     const summary = data.summary || {};
     const path = summary.log_path;
@@ -1633,6 +1766,7 @@
 
     $("#drawerClose").addEventListener("click", closeDrawer);
     $("#scrim").addEventListener("click", closeDrawer);
+    $("#modelSearch").addEventListener("input", renderModelList);
 
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("visibilitychange", () => {
@@ -1663,6 +1797,7 @@
     renderSkeleton();
     refresh();
     refreshLimits();
+    loadModels();
     setInterval(() => {
       if (document.hidden || !state.live || state.drawerOpen) return;
       refresh();
@@ -1670,6 +1805,7 @@
     setInterval(() => {
       if (document.hidden) return;
       refreshLimits();
+      loadModels();
     }, 60000);
     setInterval(tick, 30000);
   }
