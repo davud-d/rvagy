@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import binascii
 import functools
+import hashlib
 import json
 import os
 import re
@@ -714,6 +715,24 @@ def _tool_response(content: Any) -> dict:
     return {"output": text}
 
 
+def _call_part_id(call_id: str) -> str:
+    """Upstream ID for a `functionCall` / `functionResponse` pair.
+
+    Claude models are served as Anthropic messages, where every `tool_use`
+    block needs an `id` and the paired `tool_result` must reference it: the
+    server maps `functionCall.id` / `functionResponse.id` onto those fields and
+    rejects the request without them (`tool_use.id: Field required`).
+
+    The client's own ID carries the `thoughtSignature` in base64 — kilobytes
+    long, and `.` is not allowed in an Anthropic ID — so the upstream ID is a
+    short digest of it. Digesting keeps the value stable across turns even when
+    the assistant message that produced the call is no longer in the history.
+    """
+    if not call_id:
+        return f"call_{uuid.uuid4().hex[:24]}"
+    return "call_" + hashlib.sha256(call_id.encode()).hexdigest()[:24]
+
+
 def _append_parts(contents: list[dict], role: str, parts: list[dict]) -> None:
     if not parts:
         return
@@ -740,7 +759,7 @@ def _assistant_parts(message: dict, call_names: dict[str, str]) -> list[dict]:
         call_id = str(call.get("id") or "")
         if call_id:
             call_names[call_id] = name
-        payload: dict[str, Any] = {"name": name}
+        payload: dict[str, Any] = {"name": name, "id": _call_part_id(call_id)}
         arguments = _arguments_object(function.get("arguments"))
         if arguments:
             payload["args"] = arguments
@@ -793,18 +812,12 @@ def to_gemini_request(body: dict) -> dict:
         if role == "tool":
             call_id = str(message.get("tool_call_id") or "")
             name = call_names.get(call_id) or message.get("name") or "tool"
-            _append_parts(
-                contents,
-                "user",
-                [
-                    {
-                        "functionResponse": {
-                            "name": str(name),
-                            "response": _tool_response(message.get("content")),
-                        }
-                    }
-                ],
-            )
+            response: dict[str, Any] = {
+                "name": str(name),
+                "id": _call_part_id(call_id),
+                "response": _tool_response(message.get("content")),
+            }
+            _append_parts(contents, "user", [{"functionResponse": response}])
             continue
         if role == "assistant":
             _append_parts(contents, "model", _assistant_parts(message, call_names))

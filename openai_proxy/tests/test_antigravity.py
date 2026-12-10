@@ -642,10 +642,61 @@ class ToolTranslationTest(unittest.TestCase):
         contents = request["contents"]
         self.assertEqual([item["role"] for item in contents], ["user", "model", "user"])
         call = contents[1]["parts"][0]["functionCall"]
-        self.assertEqual(call, {"name": "get_weather", "args": {"city": "Bishkek"}})
+        self.assertEqual(call["name"], "get_weather")
+        self.assertEqual(call["args"], {"city": "Bishkek"})
         response = contents[2]["parts"][0]["functionResponse"]
         self.assertEqual(response["name"], "get_weather")
         self.assertEqual(response["response"], {"temp": 12})
+        # Claude models need tool_use.id, mapped from functionCall.id, and the
+        # tool_result must reference the same value.
+        self.assertRegex(call["id"], r"^[A-Za-z0-9_-]+$")
+        self.assertEqual(response["id"], call["id"])
+
+    def test_tool_call_without_id_still_gets_one(self):
+        request = to_gemini_request(
+            {
+                "model": "m",
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {"type": "function", "function": {"name": "get_weather", "arguments": "{}"}}
+                        ],
+                    }
+                ],
+                "tools": TOOLS,
+            }
+        )
+        call = request["contents"][0]["parts"][0]["functionCall"]
+        self.assertRegex(call["id"], r"^[A-Za-z0-9_-]+$")
+
+    def test_upstream_id_is_short_and_stable(self):
+        body = {
+            "model": "m",
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_sig_" + "A" * 2048 + ".0123456789ab",
+                            "type": "function",
+                            "function": {"name": "get_weather", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call_sig_" + "A" * 2048 + ".0123456789ab",
+                 "content": "ok"},
+            ],
+            "tools": TOOLS,
+        }
+        first = to_gemini_request(body)
+        second = to_gemini_request(body)
+        call = first["contents"][0]["parts"][0]["functionCall"]
+        self.assertLessEqual(len(call["id"]), 32)
+        self.assertEqual(call["id"], second["contents"][0]["parts"][0]["functionCall"]["id"])
+        self.assertEqual(first["contents"][1]["parts"][0]["functionResponse"]["id"], call["id"])
 
     def test_tool_choice_modes(self):
         body = {"model": "m", "messages": [{"role": "user", "content": "x"}], "tools": TOOLS}
@@ -1008,6 +1059,7 @@ class ParsingTest(unittest.TestCase):
         )
         part = request["contents"][0]["parts"][0]
         self.assertEqual(part["thoughtSignature"], "c2lnbmF0dXJl")
+        self.assertLessEqual(len(part["functionCall"]["id"]), 32)
 
 
 if __name__ == "__main__":
