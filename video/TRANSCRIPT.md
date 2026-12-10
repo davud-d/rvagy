@@ -1,7 +1,8 @@
-# Transcript
+# Transcript — Russian edition
 
-The film is silent: everything spoken is written on screen. Below is that text,
-scene by scene. The on-screen lines are Russian and quoted verbatim.
+The Russian edition (`out/rvagy-guide.mp4`) is silent: everything spoken is
+written on screen. Below is that text, scene by scene, quoted verbatim. The
+English edition has its own transcript: `TRANSCRIPT.en.md`.
 
 ## 0:00 — what it is
 

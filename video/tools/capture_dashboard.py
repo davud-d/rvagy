@@ -23,6 +23,19 @@ PORT = 8787
 PROFILE = "/tmp/kvist-chrome-profile"
 BASE = f"http://127.0.0.1:{PORT}"
 
+# Which language the dashboard shows in the captures. The page keeps the choice
+# in a header button, so the script clicks the one the film's edition needs.
+LANG = "ru"
+if "--lang" in sys.argv:
+    LANG = sys.argv[sys.argv.index("--lang") + 1]
+if LANG not in ("ru", "en"):
+    raise SystemExit(f"unknown language: {LANG}")
+LOCALE = {"ru": "ru-RU", "en": "en-US"}[LANG]
+SHOTS = {
+    "ru": ("dashboard.png", "dashboard-request.png"),
+    "en": ("dashboard-en.png", "dashboard-request-en.png"),
+}
+
 
 def wait_http(url, timeout=30.0):
     end = time.time() + timeout
@@ -170,7 +183,7 @@ def main():
 
         chrome = subprocess.Popen(
             [CHROME, "--headless=new", "--no-sandbox", "--disable-gpu",
-             "--hide-scrollbars", "--disable-dev-shm-usage", "--lang=ru-RU",
+             "--hide-scrollbars", "--disable-dev-shm-usage", f"--lang={LOCALE}",
              "--force-device-scale-factor=1", "--window-size=1600,1180",
              f"--remote-debugging-port=9222", f"--user-data-dir={PROFILE}",
              "about:blank"],
@@ -188,11 +201,20 @@ def main():
         ws.call("Page.navigate", url=BASE + "/")
         time.sleep(3.0)
 
-        # Russian labels, then let the live updates settle.
-        evaluate(ws, "document.querySelectorAll('header button')[0]?.click() ?? 'no-header'")
+        # Switch the dashboard to the film's language, then let the live
+        # updates settle before the frame is taken.
+        switched = evaluate(ws, f"""
+            (() => {{
+              const b = [...document.querySelectorAll('button')]
+                .find(el => (el.textContent || '').trim() === {json.dumps(LANG)});
+              if (!b) return 'no-button';
+              b.click();
+              return 'clicked';
+            }})()
+        """)
+        print("language", LANG, switched)
         time.sleep(1.5)
-        evaluate(ws, "document.querySelectorAll('button').length")
-        shoot(ws, os.path.join(OUT, "dashboard.png"))
+        shoot(ws, os.path.join(OUT, SHOTS[LANG][0]))
 
         # Open the request with the longest prompt (the code-review one).
         clicked = evaluate(ws, """
@@ -207,7 +229,7 @@ def main():
         """)
         print("modal", clicked)
         time.sleep(1.5)
-        shoot(ws, os.path.join(OUT, "dashboard-request.png"))
+        shoot(ws, os.path.join(OUT, SHOTS[LANG][1]))
 
         ws.send({"id": 9999, "method": "Browser.close", "params": {}})
     finally:

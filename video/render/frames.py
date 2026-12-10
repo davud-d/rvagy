@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Renders the rvagy video guide frame by frame as raw RGB24 on stdout.
 
-All terminal text is read verbatim from video/capture/*.txt (real responses of
-the mock server), the dashboard frames are the real PNG captures. The script
-only lays them out.
+Two editions share this layout: Russian (default) and English (--lang en).
+Terminal text is read verbatim from video/capture/*.txt, real responses of the
+mock server; the dashboard frames are the real PNG captures (`-en` ones for the
+English edition). The script only lays them out.
 
     python3 video/render/frames.py --frame 12.5 --out video/out/preview.png
-    python3 video/render/frames.py | ffmpeg -f rawvideo ...
+    python3 video/render/frames.py --lang en | ffmpeg -f rawvideo ...
 """
 import os
 import sys
@@ -33,6 +34,138 @@ ACCENT = (255, 59, 48)
 M = 96
 CW = W - 2 * M
 
+
+def arg(name, default=None):
+    if name in sys.argv:
+        return sys.argv[sys.argv.index(name) + 1]
+    return default
+
+
+LANG = arg("--lang", "ru")
+if LANG not in ("ru", "en"):
+    raise SystemExit(f"unknown language: {LANG}")
+
+# Every word on screen, per edition. Keys are shared by the scenes below, so
+# the two films cannot drift apart in layout, only in language.
+STRINGS = {
+    "ru": {
+        "brand": "· видеогайд",
+        "hook_kicker": "rvagy · локальный сервер, совместимый с OpenAI",
+        "hook_t1": "модели agy",
+        "hook_t2": "в любом OpenAI-клиенте",
+        "hook_s1": "Python 3, только стандартная библиотека.",
+        "hook_s2": "Начать можно без аккаунта и без ключа.",
+        "modes_title": "два режима на одном адресе",
+        "modes_l1": "mock отвечает сам и помечает ответы [mock:...].",
+        "modes_l2": "antigravity идёт в твой аккаунт agy: токен берётся из keyring.",
+        "modes_note": "поле mode в ответе говорит, кто ответил.",
+        "catalog_title": "каталог моделей",
+        "catalog_sub": "GET /v1/models — тот же формат ответа, что у OpenAI.",
+        "first_title": "первый запрос",
+        "first_sub": "POST /v1/chat/completions — как у OpenAI. Мок отвечает сразу.",
+        "stream_title": "стриминг",
+        "stream_sub": "\"stream\": true и -N у curl: текст приходит кусками, конец — data: [DONE].",
+        "dash_title": "дашборд",
+        "dash_lines": ["запросы с токенами", "кэш и график за 14 дней",
+                       "квоты — только с --antigravity", "модели: клик копирует"],
+        "request_title": "один запрос",
+        "request_lines": ["системный промпт", "промпт пользователя",
+                          "ответ модели", "токены и задержка"],
+        "request_foot": "клик по строке журнала",
+        "request_url": "127.0.0.1:8787 · запрос",
+        "clients_title": "подключить клиента",
+        "clients_sub": "Любой клиент OpenAI: меняется только base url.",
+        "clients_rows": [
+            ("Claude Code", "ANTHROPIC_BASE_URL=http://127.0.0.1:8787"),
+            ("Codex", "база провайдера http://127.0.0.1:8787/v1"),
+            ("Kvist", "/provider, провайдер rvagy, ключ local"),
+        ],
+        "live_title": "настоящие модели",
+        "live_l1": "Нужны agy и secret-tool (libsecret), вход — через agy.",
+        "live_l2": "Мост читает OAuth-токен из keyring и говорит с Cloud Code Assist.",
+        "live_notes": ["каталог: fetchAvailableModels + agy models",
+                       "reasoning_effort → суффикс модели -low … -max",
+                       "GET /v1/limits — квоты 5h и weekly"],
+        "errors_title": "если запрос не прошёл",
+        "error_rows": [
+            ("401", "ключ в Authorization не тот"),
+            ("404 model_not_found", "id не из каталога режима"),
+            ("404 unknown_url", "лишний /v1 или /responses"),
+            ("429", "подожди retry-after секунд"),
+        ],
+        "end_title": "дальше",
+        "end_rows": [
+            ("README.md", "запуск и дашборд"),
+            ("docs/clients.md", "подключение клиентов"),
+            ("openai_proxy/README.md", "эндпоинты, флаги, лимиты"),
+            ("LICENSE", "GPL-3.0-or-later"),
+        ],
+        "end_notes": ["Сервер слушает только 127.0.0.1.",
+                      "Токен agy клиенту не передавай."],
+        "shot_main": "dashboard.png",
+        "shot_request": "dashboard-request.png",
+    },
+    "en": {
+        "brand": "· video guide",
+        "hook_kicker": "rvagy · a local server that speaks OpenAI",
+        "hook_t1": "agy models",
+        "hook_t2": "in any OpenAI client",
+        "hook_s1": "Python 3, standard library only.",
+        "hook_s2": "Start without an account or a key.",
+        "modes_title": "two modes, one address",
+        "modes_l1": "mock answers by itself and tags every reply [mock:...].",
+        "modes_l2": "antigravity goes to your agy account: the token comes from the keyring.",
+        "modes_note": "the mode field in the reply says who answered.",
+        "catalog_title": "model catalog",
+        "catalog_sub": "GET /v1/models — the same response shape as OpenAI.",
+        "first_title": "first request",
+        "first_sub": "POST /v1/chat/completions — like OpenAI. The mock answers at once.",
+        "stream_title": "streaming",
+        "stream_sub": "\"stream\": true and -N for curl: text arrives in pieces, the end is data: [DONE].",
+        "dash_title": "dashboard",
+        "dash_lines": ["requests with tokens", "cache reuse and a 14-day chart",
+                       "quota — only with --antigravity", "models: a click copies the id"],
+        "request_title": "one request",
+        "request_lines": ["system prompt", "user prompt",
+                          "the model's answer", "tokens and latency"],
+        "request_foot": "a click on a journal row",
+        "request_url": "127.0.0.1:8787 · request",
+        "clients_title": "connect a client",
+        "clients_sub": "Any OpenAI client: only the base url changes.",
+        "clients_rows": [
+            ("Claude Code", "ANTHROPIC_BASE_URL=http://127.0.0.1:8787"),
+            ("Codex", "provider base http://127.0.0.1:8787/v1"),
+            ("Kvist", "/provider, provider rvagy, key local"),
+        ],
+        "live_title": "real models",
+        "live_l1": "Needs agy and secret-tool (libsecret); sign in with agy.",
+        "live_l2": "The bridge reads the OAuth token from the keyring and talks to Cloud Code Assist.",
+        "live_notes": ["catalog: fetchAvailableModels + agy models",
+                       "reasoning_effort → the model id suffix -low … -max",
+                       "GET /v1/limits — the 5h and weekly windows"],
+        "errors_title": "if a request fails",
+        "error_rows": [
+            ("401", "the Authorization key is wrong"),
+            ("404 model_not_found", "the id is not from this mode's catalog"),
+            ("404 unknown_url", "an extra /v1 or /responses"),
+            ("429", "wait retry-after seconds"),
+        ],
+        "end_title": "next",
+        "end_rows": [
+            ("README.md", "startup and the dashboard"),
+            ("docs/clients.md", "connecting clients"),
+            ("openai_proxy/README.md", "endpoints, flags, limits"),
+            ("LICENSE", "GPL-3.0-or-later"),
+        ],
+        "end_notes": ["The server listens on 127.0.0.1 only.",
+                      "Never hand your agy token to a client."],
+        "shot_main": "dashboard-en.png",
+        "shot_request": "dashboard-request-en.png",
+    },
+}
+
+T = STRINGS[LANG]
+
 _fonts = {}
 
 
@@ -55,7 +188,6 @@ def mono(size, weight="Regular"):
 
 MONO = mono(28)
 MONO_MED = mono(28, "Medium")
-MONO_BOLD = mono(28, "Bold")
 LINE_H = 40
 
 
@@ -64,7 +196,7 @@ def read_lines(name):
         return fh.read().replace("\r\n", "\n").rstrip("\n").split("\n")
 
 
-def wrap(text, font, width, draw=None):
+def wrap(text, font, width):
     if not text:
         return [""]
     out, line = [], ""
@@ -138,12 +270,11 @@ COLORS = {
 
 def draw_terminal(d, box, plan, t):
     x, y, w, h = box
-    inner_w = w - 72
     top = y + 62 + 20
     rows_max = int((h - 62 - 32) // LINE_H)
 
     shown = []
-    for i, (kind, text, start, dur) in enumerate(plan):
+    for kind, text, start, dur in plan:
         if t < start:
             break
         if dur > 0 and t < start + dur:
@@ -175,14 +306,10 @@ def draw_terminal(d, box, plan, t):
 
 def chrome(d, idx, total, t_global, total_dur):
     d.text((M, 56), "rvagy", font=mono(24, "Bold"), fill=TEXT, anchor="lm")
-    d.text((M + 78, 56), "· видеогайд", font=mono(22), fill=FAINT, anchor="lm")
+    d.text((M + 78, 56), T["brand"], font=mono(22), fill=FAINT, anchor="lm")
     d.text((W - M, 56), f"{idx:02d} / {total:02d}", font=mono(22), fill=FAINT, anchor="rm")
     d.rectangle([0, H - 8, W, H - 6], fill=(32, 32, 32))
     d.rectangle([0, H - 8, int(W * min(1.0, t_global / total_dur)), H - 6], fill=(170, 170, 170))
-
-
-def fade(d, box, color=BG, alpha=0):
-    pass
 
 
 def mix(fg, a, bg=BG):
@@ -201,8 +328,8 @@ MODELS = read_lines("02-models.txt")
 CHAT = read_lines("03-chat.txt")
 STREAM = read_lines("04-stream.txt")
 
-DASH = Image.open(os.path.join(CAP, "dashboard.png")).convert("RGB")
-DASH_REQ = Image.open(os.path.join(CAP, "dashboard-request.png")).convert("RGB")
+DASH = Image.open(os.path.join(CAP, T["shot_main"])).convert("RGB")
+DASH_REQ = Image.open(os.path.join(CAP, T["shot_request"])).convert("RGB")
 
 
 # ---------------------------------------------------------------- scenes
@@ -219,12 +346,11 @@ def scene(dur):
 
 @scene(6)
 def s_hook(d, img, t):
-    a = min(1.0, max(0.0, t / 0.5))
-    d.text((M, 150), "rvagy · локальный сервер, совместимый с OpenAI", font=mono(24), fill=DIM)
-    d.text((M, 200), "модели agy", font=inter(88, 600), fill=TEXT)
-    d.text((M, 300), "в любом OpenAI-клиенте", font=inter(88, 600), fill=TEXT)
-    d.text((M, 440), "Python 3, только стандартная библиотека.", font=inter(34), fill=DIM)
-    d.text((M, 486), "Начать можно без аккаунта и без ключа.", font=inter(34), fill=DIM)
+    d.text((M, 150), T["hook_kicker"], font=mono(24), fill=DIM)
+    d.text((M, 200), T["hook_t1"], font=inter(88, 600), fill=TEXT)
+    d.text((M, 300), T["hook_t2"], font=inter(88, 600), fill=TEXT)
+    d.text((M, 440), T["hook_s1"], font=inter(34), fill=DIM)
+    d.text((M, 486), T["hook_s2"], font=inter(34), fill=DIM)
     box = (M, 580, CW, 400)
     panel(d, box, "terminal")
     plan = build_plan([
@@ -237,9 +363,9 @@ def s_hook(d, img, t):
 
 @scene(8)
 def s_modes(d, img, t):
-    d.text((M, 150), "два режима на одном адресе", font=inter(64, 600), fill=TEXT)
-    d.text((M, 250), "mock отвечает сам и помечает ответы [mock:...].", font=inter(34), fill=DIM)
-    d.text((M, 296), "antigravity идёт в твой аккаунт agy: токен берётся из keyring.", font=inter(34), fill=DIM)
+    d.text((M, 150), T["modes_title"], font=inter(64, 600), fill=TEXT)
+    d.text((M, 250), T["modes_l1"], font=inter(34), fill=DIM)
+    d.text((M, 296), T["modes_l2"], font=inter(34), fill=DIM)
     box = (M, 380, CW, 330)
     panel(d, box, "curl · 127.0.0.1:8787")
     plan = build_plan([
@@ -249,13 +375,13 @@ def s_modes(d, img, t):
     ], CW - 72, start=0.1)
     draw_terminal(d, box, plan, t)
     if t > 2.2:
-        d.text((M, 760), "поле mode в ответе говорит, кто ответил.", font=inter(30), fill=FAINT)
+        d.text((M, 760), T["modes_note"], font=inter(30), fill=FAINT)
 
 
 @scene(9)
 def s_catalog(d, img, t):
-    d.text((M, 140), "каталог моделей", font=inter(60, 600), fill=TEXT)
-    d.text((M, 226), "GET /v1/models — тот же формат ответа, что у OpenAI.", font=inter(32), fill=DIM)
+    d.text((M, 140), T["catalog_title"], font=inter(60, 600), fill=TEXT)
+    d.text((M, 226), T["catalog_sub"], font=inter(32), fill=DIM)
     box = (M, 300, CW, 700)
     panel(d, box, "curl · 127.0.0.1:8787")
     rows = [("cmd", "curl -fsS http://127.0.0.1:8787/v1/models | python3 -m json.tool")]
@@ -270,8 +396,8 @@ def s_catalog(d, img, t):
 
 @scene(12)
 def s_first(d, img, t):
-    d.text((M, 140), "первый запрос", font=inter(60, 600), fill=TEXT)
-    d.text((M, 226), "POST /v1/chat/completions — как у OpenAI. Мок отвечает сразу.", font=inter(32), fill=DIM)
+    d.text((M, 140), T["first_title"], font=inter(60, 600), fill=TEXT)
+    d.text((M, 226), T["first_sub"], font=inter(32), fill=DIM)
     box = (M, 290, CW, 720)
     panel(d, box, "curl · 127.0.0.1:8787")
     rows = [
@@ -290,9 +416,8 @@ def s_first(d, img, t):
 
 @scene(10)
 def s_stream(d, img, t):
-    d.text((M, 140), "стриминг", font=inter(60, 600), fill=TEXT)
-    d.text((M, 226), "\"stream\": true и -N у curl: текст приходит кусками, конец — data: [DONE].",
-           font=inter(32), fill=DIM)
+    d.text((M, 140), T["stream_title"], font=inter(60, 600), fill=TEXT)
+    d.text((M, 226), T["stream_sub"], font=inter(32), fill=DIM)
     box = (M, 290, CW, 720)
     panel(d, box, "curl · 127.0.0.1:8787")
     rows = [
@@ -325,11 +450,8 @@ def window(d, img, box, url, image):
 
 @scene(9)
 def s_dash(d, img, t):
-    ra = a_of(t, 0.05, 0.4)
-    d.text((M, 150), "дашборд", font=inter(64, 600), fill=mix(TEXT, ra))
-    lines = ["запросы с токенами", "кэш и график за 14 дней", "квоты — только с --antigravity",
-             "модели: клик копирует"]
-    for i, line in enumerate(lines):
+    d.text((M, 150), T["dash_title"], font=inter(64, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
+    for i, line in enumerate(T["dash_lines"]):
         a = a_of(t, 0.30 + i * 0.22)
         if a <= 0:
             continue
@@ -346,9 +468,8 @@ def s_dash(d, img, t):
 
 @scene(7)
 def s_request(d, img, t):
-    d.text((M, 150), "один запрос", font=inter(64, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
-    lines = ["системный промпт", "промпт пользователя", "ответ модели", "токены и задержка"]
-    for i, line in enumerate(lines):
+    d.text((M, 150), T["request_title"], font=inter(64, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
+    for i, line in enumerate(T["request_lines"]):
         a = a_of(t, 0.30 + i * 0.22)
         if a <= 0:
             continue
@@ -357,8 +478,8 @@ def s_request(d, img, t):
         d.text((M + 24, y), line, font=inter(30), fill=mix(SOFT, a))
     a = a_of(t, 1.25)
     if a > 0:
-        d.text((M + 24, 760), "клик по строке журнала", font=mono(24), fill=mix(FAINT, a))
-    window(d, img, (470, 96, 1370, 950), "127.0.0.1:8787 · запрос", DASH_REQ)
+        d.text((M + 24, 760), T["request_foot"], font=mono(24), fill=mix(FAINT, a))
+    window(d, img, (470, 96, 1370, 950), T["request_url"], DASH_REQ)
 
 
 PY_CODE = [
@@ -379,9 +500,8 @@ PY_CODE = [
 
 @scene(9)
 def s_clients(d, img, t):
-    d.text((M, 120), "подключить клиента", font=inter(56, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
-    d.text((M, 196), "Любой клиент OpenAI: меняется только base url.", font=inter(30),
-           fill=mix(DIM, a_of(t, 0.25, 0.4)))
+    d.text((M, 120), T["clients_title"], font=inter(56, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
+    d.text((M, 196), T["clients_sub"], font=inter(30), fill=mix(DIM, a_of(t, 0.25, 0.4)))
     box = (M, 240, CW, 600)
     panel(d, box, "chat.py")
     y = box[1] + 92
@@ -393,13 +513,8 @@ def s_clients(d, img, t):
         color = TEXT if "8787" in line else SOFT
         d.text((M + 36, y), line, font=MONO, fill=mix(color, a))
         y += LINE_H
-    rows = [
-        ("Claude Code", "ANTHROPIC_BASE_URL=http://127.0.0.1:8787"),
-        ("Codex", "база провайдера http://127.0.0.1:8787/v1"),
-        ("Kvist", "/provider, провайдер rvagy, ключ local"),
-    ]
     y = 880
-    for i, (name, value) in enumerate(rows):
+    for i, (name, value) in enumerate(T["clients_rows"]):
         a = a_of(t, 1.2 + i * 0.25)
         if a > 0:
             d.text((M, y), name, font=inter(26, 500), fill=mix(TEXT, a))
@@ -409,23 +524,16 @@ def s_clients(d, img, t):
 
 @scene(7.5)
 def s_live(d, img, t):
-    d.text((M, 150), "настоящие модели", font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
-    d.text((M, 236), "Нужны agy и secret-tool (libsecret), вход — через agy.", font=inter(32),
-           fill=mix(DIM, a_of(t, 0.25, 0.4)))
-    d.text((M, 282), "Мост читает OAuth-токен из keyring и говорит с Cloud Code Assist.",
-           font=inter(32), fill=mix(DIM, a_of(t, 0.35, 0.4)))
+    d.text((M, 150), T["live_title"], font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
+    d.text((M, 236), T["live_l1"], font=inter(32), fill=mix(DIM, a_of(t, 0.25, 0.4)))
+    d.text((M, 282), T["live_l2"], font=inter(32), fill=mix(DIM, a_of(t, 0.35, 0.4)))
     box = (M, 370, CW, 260)
     panel(d, box, "terminal")
     plan = build_plan([
         ("cmd", "python3 -m openai_proxy.server --antigravity"),
     ], CW - 72, start=0.3)
     draw_terminal(d, box, plan, t)
-    notes = [
-        "каталог: fetchAvailableModels + agy models",
-        "reasoning_effort → суффикс модели -low … -max",
-        "GET /v1/limits — квоты 5h и weekly",
-    ]
-    for i, note in enumerate(notes):
+    for i, note in enumerate(T["live_notes"]):
         a = a_of(t, 1.6 + i * 0.3)
         if a > 0:
             d.text((M, 700 + i * 58), note, font=inter(28), fill=mix(DIM, a))
@@ -433,15 +541,9 @@ def s_live(d, img, t):
 
 @scene(6.5)
 def s_errors(d, img, t):
-    d.text((M, 150), "если запрос не прошёл", font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
-    rows = [
-        ("401", "ключ в Authorization не тот"),
-        ("404 model_not_found", "id не из каталога режима"),
-        ("404 unknown_url", "лишний /v1 или /responses"),
-        ("429", "подожди retry-after секунд"),
-    ]
+    d.text((M, 150), T["errors_title"], font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
     y = 300
-    for i, (code, text) in enumerate(rows):
+    for i, (code, text) in enumerate(T["error_rows"]):
         a = a_of(t, 0.25 + i * 0.25)
         if a > 0:
             d.rectangle([M, y + 6, M + 2, y + 52], fill=mix((70, 70, 70), a))
@@ -452,22 +554,15 @@ def s_errors(d, img, t):
 
 @scene(7.5)
 def s_end(d, img, t):
-    d.text((M, 150), "дальше", font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
-    rows = [
-        ("README.md", "запуск и дашборд"),
-        ("docs/clients.md", "подключение клиентов"),
-        ("openai_proxy/README.md", "эндпоинты, флаги, лимиты"),
-        ("LICENSE", "GPL-3.0-or-later"),
-    ]
+    d.text((M, 150), T["end_title"], font=inter(60, 600), fill=mix(TEXT, a_of(t, 0.05, 0.4)))
     y = 290
-    for i, (name, what) in enumerate(rows):
+    for i, (name, what) in enumerate(T["end_rows"]):
         a = a_of(t, 0.25 + i * 0.25)
         if a > 0:
             d.text((M, y), name, font=mono(28), fill=mix(TEXT, a))
             d.text((M + 560, y), what, font=inter(28), fill=mix(DIM, a))
         y += 86
-    for i, line in enumerate(["Сервер слушает только 127.0.0.1.",
-                              "Токен agy клиенту не передавай."]):
+    for i, line in enumerate(T["end_notes"]):
         a = a_of(t, 1.4 + i * 0.3)
         if a > 0:
             d.text((M, 800 + i * 46), line, font=inter(32), fill=mix(SOFT, a))
@@ -508,11 +603,11 @@ def render(t_global):
 
 def main():
     if "--frame" in sys.argv:
-        at = float(sys.argv[sys.argv.index("--frame") + 1])
+        at = float(arg("--frame"))
         img = render(at)
         out = os.path.join(ROOT, "video", "out", "preview.png")
         if "--out" in sys.argv:
-            out = os.path.join(ROOT, sys.argv[sys.argv.index("--out") + 1])
+            out = os.path.join(ROOT, arg("--out"))
         img.save(out)
         print(out)
         return

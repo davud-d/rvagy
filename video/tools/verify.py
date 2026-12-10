@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Checks the rendered guide: container facts, black or frozen stretches,
-and a few scene-still images for eyeballing."""
+"""Checks one rendered guide: container facts, black or frozen stretches, and a
+few scene stills for eyeballing.
+
+    python3 video/tools/verify.py [rvagy-guide.mp4]
+"""
 import glob
 import json
 import os
 import subprocess
+import sys
 
 from PIL import Image, ImageChops, ImageStat
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-VIDEO = os.path.join(ROOT, "video", "out", "rvagy-guide.mp4")
-CHECK = os.path.join(ROOT, "video", "out", "check")
+FILM = sys.argv[1] if len(sys.argv) > 1 else "rvagy-guide.mp4"
+VIDEO = os.path.join(ROOT, "video", "out", FILM)
+STEM = os.path.splitext(FILM)[0]
+CHECK = os.path.join(ROOT, "video", "out", "check", STEM)
 THUMBS = os.path.join(CHECK, "thumbs")
 
 

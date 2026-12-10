@@ -2,17 +2,31 @@
 
 ## What it is
 
-One 1920×1080, 25 fps, 1:31 silent film: every word that would be spoken is on
-screen. The goal is that someone who has never seen the repository understands
-in one sitting what rvagy is, starts the mock server, makes a first request and
-knows where to read next.
+Two 1920×1080, 25 fps, 1:31 silent films that share one layout:
+`out/rvagy-guide.mp4` with Russian on-screen text and `out/rvagy-guide-en.mp4`
+with English. Every word that would be spoken is on screen. The goal is that
+someone who has never seen the repository understands in one sitting what rvagy
+is, starts the mock server, makes a first request and knows where to read next.
 
-Audience: a developer with Python 3 and a terminal. The film is in Russian, like
-the person who asked for it; commands, paths and JSON fields stay exactly as
-they are in the project.
+Audience: a developer with Python 3 and a terminal, Russian or English. Commands,
+paths and JSON fields stay exactly as they are in the project in both editions.
 
 Format: 16:9, watched in a browser or on YouTube; the type is large enough for a
 phone.
+
+## Editions
+
+Both films come from one script and one string table (`STRINGS` in
+`render/frames.py`): same scene times, same type, same colours. Only the prose
+and the two dashboard screenshots differ. The English screenshots
+(`capture/dashboard-en.png`, `capture/dashboard-request-en.png`) are the same
+mock server with the dashboard's `en` switch on. Commands, JSON and model ids
+are identical in both.
+
+| Edition | File | Transcript |
+| --- | --- | --- |
+| Russian | `out/rvagy-guide.mp4` | `TRANSCRIPT.md` |
+| English | `out/rvagy-guide-en.mp4` | `TRANSCRIPT.en.md` |
 
 ## Sources (nothing invented)
 
@@ -23,7 +37,7 @@ phone.
 | `GET /v1/models` | real response, `02-models.txt` |
 | `POST /v1/chat/completions` | real response, `03-chat.txt` |
 | the SSE stream | real response, `04-stream.txt` |
-| dashboard and request window | Chromium screenshots of the mock server, `capture/dashboard*.png` |
+| dashboard and request window | Chromium screenshots of the mock server, `capture/dashboard*.png` (Russian) and `capture/dashboard-en*.png` (English) |
 | modes, `--antigravity`, `/v1/limits`, clients, errors | `README.md`, `docs/clients.ru.md`, `openai_proxy/README.md` |
 
 The capture scripts sit next to them: `capture/capture.sh` (server responses),
@@ -52,7 +66,8 @@ The project is black and white itself, so the film keeps its palette:
 ## Grid
 
 96 px margins, 1728 px of working width. Top line: `rvagy · видеогайд` on the
-left, scene number on the right. A 2 px progress bar runs along the bottom.
+left in the Russian edition, `rvagy · video guide` in the English one; the scene
+number on the right. A 2 px progress bar runs along the bottom.
 
 The terminal is always the same panel with an address in its title bar, so the
 eye never has to relearn it. Screenshots sit in a window frame with a URL bar,
@@ -107,3 +122,5 @@ What must not appear on screen:
 - One still per scene, read back through a vision model.
 - Every terminal line comes from `capture/*.txt` at render time, so a mismatch
   could only come from editing a scene.
+- `python3 video/tools/verify.py` checks the Russian film,
+  `python3 video/tools/verify.py rvagy-guide-en.mp4` the English one.
