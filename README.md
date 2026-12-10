@@ -18,4 +18,4 @@ python3 -m openai_proxy.server --antigravity
 
 Connect a client: [English](docs/clients.md) · [Русский](docs/clients.ru.md). For upstream forwarding, flags and quota endpoints, see the [server reference](openai_proxy/README.md).
 
-License: GNU General Public License (GPL).
+License: [GNU General Public License version 3 or later](LICENSE) (`GPL-3.0-or-later`).
