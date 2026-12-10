@@ -10,7 +10,7 @@ Download or clone the repository and open its root directory. The server runs fr
 python3 -m openai_proxy.server
 ```
 
-It listens on `127.0.0.1:8787`. To use real models on Linux, install `agy` and `secret-tool` (from `libsecret` on Arch), sign in with `agy`, then stop the mock server and run:
+It listens on `127.0.0.1:8787`. Open `http://127.0.0.1:8787/` for the dashboard: recent requests, token usage and cache reuse, a daily chart, and account quota (English/Russian). To use real models on Linux, install `agy` and `secret-tool` (from `libsecret` on Arch), sign in with `agy`, then stop the mock server and run:
 
 ```sh
 python3 -m openai_proxy.server --antigravity

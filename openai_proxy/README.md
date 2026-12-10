@@ -28,6 +28,10 @@ token).
 | `POST /v1/chat/completions` | Chat completion, SSE streaming, usage, rate limits |
 | `GET /v1/limits` | Account quota: model groups, `5h` and `weekly` windows (`--antigravity`) |
 | `GET /mock/limits` | Rate-limit counters (not part of the OpenAI API) |
+| `GET /` | Browser dashboard: requests, tokens, quota (ru/en) |
+| `GET /dashboard/api/overview` | Dashboard JSON: summary, daily totals, filtered list |
+| `GET /dashboard/api/requests/{id}` | One request: prompts, response, usage, error |
+| `GET /dashboard/api/limits` | Quota for the dashboard, `available: false` outside `--antigravity` |
 | `GET /healthz` | Server mode and version |
 
 ## Response Headers
@@ -144,6 +148,29 @@ bridge reloads it from the keyring.
 A token can also be supplied via a file (`--token-file`) or `$AGY_TOKEN` using
 the same JSON format as the keyring. Token values are never printed or logged.
 
+## Dashboard
+
+`http://127.0.0.1:8787/` serves a single-file dashboard (`dashboard.html`: no
+build step, no external assets, no network calls). Russian and English labels,
+a black, white and gray palette (red only when a quota window is nearly
+exhausted), recent requests with a token breakdown, a 14-day token
+chart, account quota as rings for the Gemini and Claude groups, and a drawer
+with the system prompt, user prompt, response, reasoning, tool calls and error
+of one request. Search, model and status filters, a live-update toggle, and
+`/` to focus the search field.
+
+Every chat completion goes through the journal (`request_log.py`): the last 500
+records stay in memory and, when a log path is set, each one is appended as
+JSONL so daily totals survive a restart (14 days of totals, 30 days retained in
+the file, `0600` permissions because records carry prompt text). `--no-log`
+keeps it in memory only; upstream proxy mode is not journaled.
+
+Token breakdown per request: `prompt`, `completion`, `total`, `cached` (from
+`prompt_tokens_details.cached_tokens` when the backend reports it), `matched`
+(prefix shared with the previous request, estimated at ~4 characters per token)
+and `new` (`prompt - reused`). A reported cache read is used as `reused`;
+otherwise the estimated prefix is, and the UI labels which one it shows.
+
 ## Upstream Proxy Mode
 
 ```sh
@@ -170,11 +197,13 @@ supplied via `$OPENAI_API_KEY`.
 | `--antigravity-base` | Override Cloud Code Assist base URL |
 | `--project` | GCP project ID; resolved via `loadCodeAssist` by default |
 | `--token-file` | Read OAuth token JSON from file instead of keyring |
+| `--log-file` | Dashboard journal path (default `$XDG_STATE_HOME/openai-proxy/requests.jsonl`) |
+| `--no-log` | Keep the journal in memory only |
 
 ## Tests
 
 ```sh
-python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antigravity -v
+python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antigravity openai_proxy.tests.test_dashboard -v
 ```
 
 Covered: model listing, response shape and usage, prompt-token growth, effort
@@ -186,7 +215,10 @@ keyring secret parsing and token refresh, `tools` and tool-call history
 translation, `tool_choice`, native `tool_calls` in JSON and SSE, text-call
 fallback, JSON schema sanitization; for `/v1/limits` — group/window parsing,
 `5h` before `weekly` ordering, caching, and upstream errors; plus CLI-style
-`User-Agent` formatting and transmission.
+`User-Agent` formatting and transmission; for the journal and dashboard —
+token breakdown and prefix matching, JSONL round trip plus file mode, filters
+and search, overview/detail endpoints, streaming records, and the API-key gate
+(page open, data behind the key).
 
 ## Known Limits
 

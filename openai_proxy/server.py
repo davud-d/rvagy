@@ -25,7 +25,7 @@ import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Iterator
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 try:  # module run: python3 -m openai_proxy.server
     from .antigravity import (
@@ -74,12 +74,41 @@ except ImportError:  # script run: python3 openai_proxy/server.py
         usage_from,
     )
 
+try:  # module run: python3 -m openai_proxy.server
+    from .request_log import RequestLog, usage_summary
+except ImportError:  # script run: python3 openai_proxy/server.py
+    from request_log import RequestLog, usage_summary  # type: ignore[no-redef]
+
 VERSION = "0.1.0"
 WINDOW_SECONDS = 60.0
 MOCK_ORG = "org-mock"
 OPENAI_VERSION = "2020-10-01"
 SYSTEM_FINGERPRINT = "fp_mock_0001"
 MAX_BODY_BYTES = 10 * 1024 * 1024
+
+
+def default_log_path() -> str:
+    """Journal location unless --log-file or $OPENAI_PROXY_LOG overrides it."""
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "openai-proxy", "requests.jsonl")
+
+
+DASHBOARD_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
+_DASHBOARD_CACHE: dict[str, Any] = {"mtime": None, "body": b""}
+
+
+def dashboard_page() -> bytes:
+    """Read dashboard.html, reloading it when the file changes."""
+    try:
+        mtime = os.stat(DASHBOARD_PATH).st_mtime_ns
+        if _DASHBOARD_CACHE["mtime"] != mtime:
+            with open(DASHBOARD_PATH, "rb") as handle:
+                _DASHBOARD_CACHE["body"] = handle.read()
+            _DASHBOARD_CACHE["mtime"] = mtime
+        return _DASHBOARD_CACHE["body"]
+    except OSError:
+        return b"<!doctype html><title>dashboard</title><p>dashboard.html is missing</p>"
+
 
 # Reasoning tokens reported in usage for each effort level in mock mode.
 REASONING_TOKENS = {"minimal": 0, "low": 128, "medium": 512, "high": 2048}
@@ -126,6 +155,8 @@ class Config:
     antigravity_client: Any = None
     project: str | None = None
     token_file: str | None = None
+    # JSONL journal for the dashboard. None keeps it in memory only.
+    log_file: str | None = None
     # Extra source to merge into the live catalog. None uses `fetchAvailableModels` only.
     cli_models: Any = None
 
@@ -233,6 +264,26 @@ def prompt_tokens_for(messages: list[Any], tools: Any) -> int:
     if tools:
         total += estimate_tokens(json.dumps(tools, ensure_ascii=False))
     return total
+
+
+def request_texts(body: dict) -> tuple[str, str, str]:
+    """Return (system prompt, last user message, full prompt) for the journal."""
+    system: list[str] = []
+    users: list[str] = []
+    parts: list[str] = []
+    for message in body.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "")
+        text = content_text(message.get("content"))
+        if not text:
+            continue
+        if role == "system":
+            system.append(text)
+        elif role == "user":
+            users.append(text)
+        parts.append(f"{role}: {text}")
+    return "\n\n".join(system), (users[-1] if users else ""), "\n".join(parts)
 
 
 def build_reply(spec: ModelSpec, effort: str, messages: list[Any]) -> str:
@@ -485,6 +536,10 @@ class Handler(BaseHTTPRequestHandler):
     def state(self) -> State:
         return self.server.state  # type: ignore[attr-defined]
 
+    @property
+    def logbook(self) -> RequestLog:
+        return self.server.log  # type: ignore[attr-defined]
+
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write("%s %s\n" % (self.address_string(), format % args))
 
@@ -554,6 +609,130 @@ class Handler(BaseHTTPRequestHandler):
     def antigravity(self) -> "AntigravityBackend | None":
         return getattr(self.server, "antigravity", None)
 
+    # -- dashboard --
+
+    def _serve_dashboard(self) -> None:
+        body = dashboard_page()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self' 'unsafe-inline'; connect-src 'self'",
+        )
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except BrokenPipeError:
+            pass
+
+    def _dashboard_overview(self) -> None:
+        params = parse_qs(urlparse(self.path).query)
+
+        def value(name: str, default: str = "") -> str:
+            values = params.get(name) or []
+            return values[0] if values else default
+
+        try:
+            limit = max(1, min(200, int(value("limit", "50"))))
+        except ValueError:
+            limit = 50
+        try:
+            offset = max(0, int(value("offset", "0")))
+        except ValueError:
+            offset = 0
+        records, total = self.logbook.list_records(
+            limit=limit,
+            offset=offset,
+            query=value("q"),
+            model=value("model"),
+            status=value("status"),
+        )
+        summary = self.logbook.summary()
+        models = summary.pop("models", [])
+        self._send_json(
+            200,
+            {
+                "object": "overview",
+                "mode": self._mode(),
+                "version": VERSION,
+                "server_time": time.time(),
+                "summary": summary,
+                "models": models,
+                "data": records,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+            },
+        )
+
+    def _dashboard_detail(self, request_id: str) -> None:
+        record = self.logbook.get(request_id)
+        if record is None:
+            return self._error(404, f"Unknown request `{request_id}`.", code="not_found")
+        self._send_json(200, {"object": "request", "data": record})
+
+    def _dashboard_limits(self) -> None:
+        backend = self.antigravity
+        if backend is None:
+            return self._send_json(
+                200, {"object": "limits", "available": False, "mode": self._mode(), "groups": []}
+            )
+        try:
+            limits = backend.limits()
+        except AntigravityError as exc:
+            return self._send_json(
+                200,
+                {
+                    "object": "limits",
+                    "available": False,
+                    "mode": self._mode(),
+                    "groups": [],
+                    "error": {"message": str(exc), "code": exc.code or "upstream_error"},
+                },
+            )
+        self._send_json(200, {**limits, "available": True, "mode": self._mode()})
+
+    def _new_record(
+        self,
+        body: dict,
+        *,
+        mode: str,
+        stream: bool,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> dict:
+        system, user, prompt = request_texts(body)
+        return {
+            "id": "req_" + uuid.uuid4().hex[:24],
+            "time": time.time(),
+            "mode": mode,
+            "model": model or str(body.get("model") or ""),
+            "requested_model": str(body.get("model") or ""),
+            "effort": effort or str(body.get("reasoning_effort") or "medium"),
+            "status": "ok",
+            "stream": stream,
+            "interrupted": False,
+            "latency_ms": 0,
+            "messages": sum(1 for item in body.get("messages") or [] if isinstance(item, dict)),
+            "tools": len(body.get("tools") or []) if isinstance(body.get("tools"), list) else 0,
+            "usage": {},
+            "request": {"system": system, "user": user, "prompt": prompt},
+            "response": {"text": "", "reasoning": "", "tool_calls": []},
+            "error": None,
+        }
+
+    def _save_record(self, record: dict, started: float) -> None:
+        record["latency_ms"] = int((time.perf_counter() - started) * 1000)
+        try:
+            self.logbook.add(record)
+        except Exception as exc:  # a broken journal must not break the reply
+            sys.stderr.write(f"openai-proxy: could not journal request: {exc}\n")
+
     def _limit_headers(self, spec: ModelSpec, request_id: str, started: float) -> dict[str, str]:
         snap = self.state.snapshot(spec)
         return {
@@ -601,12 +780,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        if path in ("/", "/dashboard", "/dashboard/"):
+            return self._serve_dashboard()
         if path == "/healthz":
             return self._send_json(200, {"status": "ok", "mode": self._mode(), "version": VERSION})
         if self.state.config.upstream and path.startswith("/v1"):
             return self._proxy(None)
         if not self._authorized():
             return
+        if path == "/dashboard/api/overview":
+            return self._dashboard_overview()
+        if path == "/dashboard/api/limits":
+            return self._dashboard_limits()
+        if path.startswith("/dashboard/api/requests/"):
+            return self._dashboard_detail(path[len("/dashboard/api/requests/") :])
         backend = self.antigravity
         if backend is not None:
             if path == "/v1/limits":
@@ -741,10 +928,39 @@ class Handler(BaseHTTPRequestHandler):
             return self._antigravity_stream(backend, body, request_id)
 
         started = time.perf_counter()
+        record = self._new_record(
+            body,
+            mode="antigravity",
+            stream=False,
+            effort=str(body.get("reasoning_effort") or "medium"),
+        )
         try:
             payload = backend.complete(body)
         except AntigravityError as exc:
+            record["status"] = "error"
+            record["error"] = {
+                "message": str(exc),
+                "code": exc.code or "upstream_error",
+                "status": exc.status,
+            }
+            self._save_record(record, started)
             return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
+        message = payload["choices"][0]["message"]
+        record["model"] = str(payload.get("model") or record["model"])
+        record["usage"] = usage_summary(payload.get("usage"))
+        record["response"] = {
+            "text": str(message.get("content") or ""),
+            "reasoning": str(message.get("reasoning_content") or ""),
+            "tool_calls": [
+                {
+                    "name": (call.get("function") or {}).get("name"),
+                    "arguments": (call.get("function") or {}).get("arguments"),
+                }
+                for call in message.get("tool_calls") or []
+                if isinstance(call, dict)
+            ],
+        }
+        self._save_record(record, started)
         headers = {
             "x-request-id": request_id,
             "openai-model": str(payload.get("model") or body.get("model") or ""),
@@ -756,13 +972,33 @@ class Handler(BaseHTTPRequestHandler):
     def _antigravity_stream(self, backend: "AntigravityBackend", body: dict, request_id: str) -> None:
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
         tool_index = 0
+        started = time.perf_counter()
+        record = self._new_record(
+            body,
+            mode="antigravity",
+            stream=True,
+            effort=str(body.get("reasoning_effort") or "medium"),
+        )
         try:
             model = backend.resolve(body)
         except AntigravityError as exc:
+            record["status"] = "error"
+            record["error"] = {
+                "message": str(exc),
+                "code": exc.code or "upstream_error",
+                "status": exc.status,
+            }
+            self._save_record(record, started)
             return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
+        record["model"] = model
         chunk_id = "chatcmpl-" + uuid.uuid4().hex[:24]
         created = int(time.time())
         base = {"id": chunk_id, "object": "chat.completion.chunk", "created": created, "model": model}
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_calls: list[dict] = []
+        usage: dict | None = None
+        status = "ok"
 
         def emit(payload: dict) -> None:
             self._write_chunk(b"data: " + json.dumps(payload, ensure_ascii=False).encode() + b"\n\n")
@@ -786,6 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             for event in backend.stream(body):
                 if "reasoning" in event:
+                    reasoning_parts.append(str(event["reasoning"]))
                     emit(
                         {
                             **base,
@@ -799,6 +1036,7 @@ class Handler(BaseHTTPRequestHandler):
                         }
                     )
                 if "text" in event:
+                    text_parts.append(str(event["text"]))
                     emit(
                         {
                             **base,
@@ -810,6 +1048,12 @@ class Handler(BaseHTTPRequestHandler):
                 if "tool_calls" in event:
                     deltas = []
                     for call in event["tool_calls"]:
+                        tool_calls.append(
+                            {
+                                "name": (call.get("function") or {}).get("name"),
+                                "arguments": (call.get("function") or {}).get("arguments"),
+                            }
+                        )
                         deltas.append(
                             {
                                 "index": tool_index,
@@ -828,6 +1072,7 @@ class Handler(BaseHTTPRequestHandler):
                         }
                     )
                 if "finish" in event:
+                    usage = event.get("usage") or usage
                     emit(
                         {
                             **base,
@@ -840,8 +1085,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
+            status = "aborted"
+            record["interrupted"] = True
             return
         except AntigravityError as exc:
+            status = "error"
+            record["error"] = {
+                "message": str(exc),
+                "code": exc.code or "upstream_error",
+                "status": exc.status,
+            }
             payload = {
                 "error": {
                     "message": str(exc),
@@ -857,6 +1110,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
                 pass
+        finally:
+            record["status"] = status
+            record["usage"] = usage_summary(usage)
+            record["response"] = {
+                "text": "".join(text_parts),
+                "reasoning": "".join(reasoning_parts),
+                "tool_calls": tool_calls,
+            }
+            self._save_record(record, started)
 
     # -- chat completions --
 
@@ -953,10 +1215,18 @@ class Handler(BaseHTTPRequestHandler):
         completion_id = "chatcmpl-" + uuid.uuid4().hex[:24]
         created = int(time.time())
         headers = self._limit_headers(spec, request_id, started)
+        record = self._new_record(
+            body, mode="mock", stream=bool(body.get("stream")), model=spec.id, effort=effort
+        )
+        record["usage"] = usage_summary(usage)
+        record["response"] = {"text": reply, "reasoning": "", "tool_calls": []}
 
         if body.get("stream"):
-            return self._stream_chat(spec, body, completion_id, created, reply, usage, headers)
+            return self._stream_chat(
+                spec, body, completion_id, created, reply, usage, headers, record, started
+            )
 
+        self._save_record(record, started)
         payload = {
             "id": completion_id,
             "object": "chat.completion",
@@ -984,6 +1254,8 @@ class Handler(BaseHTTPRequestHandler):
         reply: str,
         usage: dict,
         headers: dict[str, str],
+        record: dict,
+        started: float,
     ) -> None:
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
         base = {
@@ -1051,7 +1323,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
-            pass
+            record["status"] = "aborted"
+            record["interrupted"] = True
+        self._save_record(record, started)
 
     # -- upstream proxy --
 
@@ -1148,6 +1422,7 @@ def make_server(host: str, port: int, config: Config) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     server.state = State(config)  # type: ignore[attr-defined]
+    server.log = RequestLog(config.log_file)  # type: ignore[attr-defined]
     if config.antigravity_client is not None:
         server.antigravity = AntigravityBackend(  # type: ignore[attr-defined]
             config.antigravity_client, cli_models=config.cli_models
@@ -1195,6 +1470,17 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="load OAuth token JSON from file instead of keyring",
     )
+    parser.add_argument(
+        "--log-file",
+        default=None,
+        help=(
+            "append the dashboard request journal here "
+            "(default: $XDG_STATE_HOME/openai-proxy/requests.jsonl)"
+        ),
+    )
+    parser.add_argument(
+        "--no-log", action="store_true", help="keep the request journal in memory only"
+    )
     args = parser.parse_args(argv)
 
     config = Config(
@@ -1208,6 +1494,9 @@ def main(argv: list[str] | None = None) -> int:
         antigravity_base=args.antigravity_base,
         project=args.project,
         token_file=args.token_file,
+        log_file=None
+        if args.no_log
+        else (args.log_file or os.environ.get("OPENAI_PROXY_LOG") or default_log_path()),
         # In live mode, `/v1/models` is merged with the CLI's own model list.
         cli_models=load_cli_models if args.antigravity else None,
     )
@@ -1220,6 +1509,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         mode = "mock"
     print(f"openai-proxy {VERSION} on http://{host}:{port} ({mode})", file=sys.stderr)
+    print(f"dashboard: http://{host}:{port}/", file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
