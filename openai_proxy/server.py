@@ -79,12 +79,53 @@ try:  # module run: python3 -m openai_proxy.server
 except ImportError:  # script run: python3 openai_proxy/server.py
     from request_log import RequestLog, usage_summary  # type: ignore[no-redef]
 
+try:  # module run: python3 -m openai_proxy.server
+    from . import anthropic_api, responses_api
+except ImportError:  # script run: python3 openai_proxy/server.py
+    import anthropic_api  # type: ignore[no-redef]
+    import responses_api  # type: ignore[no-redef]
+
 VERSION = "0.1.0"
 WINDOW_SECONDS = 60.0
 MOCK_ORG = "org-mock"
 OPENAI_VERSION = "2020-10-01"
 SYSTEM_FINGERPRINT = "fp_mock_0001"
 MAX_BODY_BYTES = 10 * 1024 * 1024
+
+# HTTP status -> Anthropic error `type` for `/v1/messages`.
+ANTHROPIC_ERROR_TYPES = {
+    400: "invalid_request_error",
+    401: "authentication_error",
+    403: "permission_error",
+    404: "not_found_error",
+    413: "request_too_large",
+    429: "rate_limit_error",
+    500: "api_error",
+    502: "api_error",
+    503: "overloaded_error",
+    529: "overloaded_error",
+}
+
+
+class RequestError(Exception):
+    """A request the mock mode itself rejects, rendered in each route's shape."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int = 400,
+        code: str = "invalid_request_error",
+        param: str | None = None,
+        type_: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.param = param
+        self.type_ = type_
+        self.headers = headers
 
 
 def default_log_path() -> str:
@@ -320,6 +361,162 @@ def fmt_duration(seconds: float) -> str:
         minutes += 1
         rest = 0
     return f"{minutes}m{rest}s"
+
+
+def _rate_limit_failure(spec: ModelSpec, state: State, reason: str, requested: int) -> RequestError:
+    """Mock-mode 429 with the same counters the chat route reports."""
+    snap = state.snapshot(spec)
+    retry_in = snap["reset_tokens_in"] if reason == "tokens" else snap["reset_requests_in"]
+    if reason == "tokens":
+        message = (
+            f"Rate limit reached for {spec.id} in organization {MOCK_ORG} on tokens per min (TPM): "
+            f"Limit {int(snap['limit_tokens'])}, Used {int(snap['limit_tokens'])}, "
+            f"Requested {requested}. Please try again in {fmt_duration(retry_in)}."
+        )
+    else:
+        message = (
+            f"Rate limit reached for {spec.id} in organization {MOCK_ORG} on requests per min (RPM): "
+            f"Limit {int(snap['limit_requests'])}, Used {int(snap['limit_requests'])}, "
+            f"Requested {requested}. Please try again in {fmt_duration(retry_in)}."
+        )
+    headers = {
+        "retry-after": str(max(1, math.ceil(retry_in))),
+        "x-ratelimit-limit-requests": str(int(snap["limit_requests"])),
+        "x-ratelimit-remaining-requests": str(int(snap["remaining_requests"])),
+        "x-ratelimit-reset-requests": fmt_duration(snap["reset_requests_in"]),
+        "x-ratelimit-limit-tokens": str(int(snap["limit_tokens"])),
+        "x-ratelimit-remaining-tokens": str(int(snap["remaining_tokens"])),
+        "x-ratelimit-reset-tokens": fmt_duration(snap["reset_tokens_in"]),
+    }
+    return RequestError(
+        message,
+        status=429,
+        code="rate_limit_exceeded",
+        type_="rate_limit_error",
+        headers=headers,
+    )
+
+
+def mock_completion(body: dict, state: State) -> dict:
+    """Deterministic local reply; the single mock implementation for all routes."""
+    model = body.get("model")
+    if not isinstance(model, str) or not model:
+        raise RequestError(
+            "you must provide a model parameter", code="missing_required_parameter", param="model"
+        )
+    spec = MODELS_BY_ID.get(model)
+    if spec is None:
+        raise RequestError(
+            f"The model `{model}` does not exist or you do not have access to it.",
+            status=404,
+            code="model_not_found",
+            param="model",
+        )
+
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise RequestError("'messages' must be a non-empty array.", code="invalid_value", param="messages")
+    if (body.get("n") or 1) != 1:
+        raise RequestError(
+            "'n' other than 1 is not supported by this server.",
+            code="unsupported_value",
+            param="n",
+        )
+
+    effort = body.get("reasoning_effort") or "medium"
+    if effort not in spec.efforts:
+        supported = ", ".join(f"'{value}'" for value in spec.efforts)
+        raise RequestError(
+            f"Unsupported value: '{effort}' is not supported with the '{spec.id}' model. "
+            f"Supported values are: {supported}.",
+            code="unsupported_value",
+            param="reasoning_effort",
+        )
+
+    max_tokens = body.get("max_completion_tokens")
+    if max_tokens is None:
+        max_tokens = body.get("max_tokens")
+    if max_tokens is None:
+        max_tokens = 4096
+    if not isinstance(max_tokens, int) or max_tokens <= 0:
+        raise RequestError(
+            "'max_completion_tokens' must be a positive integer.",
+            code="invalid_value",
+            param="max_completion_tokens",
+        )
+
+    prompt_tokens = prompt_tokens_for(messages, body.get("tools"))
+    if prompt_tokens > spec.context:
+        raise RequestError(
+            f"This model's maximum context length is {spec.context} tokens. "
+            f"However, your messages resulted in {prompt_tokens} tokens.",
+            code="context_length_exceeded",
+            param="messages",
+        )
+
+    admitted, reason = state.admit(spec, prompt_tokens)
+    if not admitted:
+        raise _rate_limit_failure(spec, state, reason, prompt_tokens)
+
+    reply = build_reply(spec, effort, messages)
+    reasoning_tokens = min(REASONING_TOKENS.get(effort, 0), max_tokens)
+    text_tokens = estimate_tokens(reply)
+    completion_tokens = min(max_tokens, text_tokens + reasoning_tokens)
+    reasoning_reported = min(reasoning_tokens, max(0, completion_tokens - text_tokens))
+    state.charge_tokens(spec, completion_tokens)
+    with state.lock:
+        state.requests_total += 1
+
+    usage = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "completion_tokens_details": {"reasoning_tokens": reasoning_reported},
+    }
+    return {
+        "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": spec.id,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": reply, "refusal": None},
+                "finish_reason": "stop",
+                "logprobs": None,
+            }
+        ],
+        "usage": usage,
+        "system_fingerprint": SYSTEM_FINGERPRINT,
+    }
+
+
+def mock_events(payload: dict, delay: float = 0.0) -> Iterator[dict]:
+    """Turn a mock completion into the event stream a backend yields."""
+    choice = (payload.get("choices") or [{}])[0]
+    text = str((choice.get("message") or {}).get("content") or "")
+    for piece in split_words(text):
+        yield {"text": piece}
+        if delay:
+            time.sleep(delay)
+    yield {"finish": "stop", "usage": payload.get("usage")}
+
+
+def tap_events(events: Iterator[dict], acc: dict[str, Any]) -> Iterator[dict]:
+    """Pass backend events through while collecting the journal's parts."""
+    for event in events:
+        if event.get("reasoning"):
+            acc["reasoning"].append(str(event["reasoning"]))
+        if event.get("text"):
+            acc["text"].append(str(event["text"]))
+        for call in event.get("tool_calls") or []:
+            function = call.get("function") or {}
+            acc["tool_calls"].append(
+                {"name": function.get("name"), "arguments": function.get("arguments")}
+            )
+        if event.get("usage"):
+            acc["usage"] = event["usage"]
+        yield event
 
 
 class AntigravityBackend:
@@ -585,10 +782,19 @@ class Handler(BaseHTTPRequestHandler):
             return True
         header = self.headers.get("authorization", "")
         token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-        if token == api_key:
+        # Anthropic clients authenticate with `x-api-key` instead of a bearer token.
+        if token == api_key or (self.headers.get("x-api-key") or "").strip() == api_key:
             return True
         shown = f"sk-...{token[-4:]}" if len(token) > 8 else "(none)"
-        self._error(401, f"Incorrect API key provided: {shown}.", code="invalid_api_key")
+        message = f"Incorrect API key provided: {shown}."
+        if self.path.split("?", 1)[0].startswith("/v1/messages"):
+            # Anthropic clients parse their own error envelope.
+            self._send_json(
+                401,
+                {"type": "error", "error": {"type": "authentication_error", "message": message}},
+            )
+        else:
+            self._error(401, message, code="invalid_api_key")
         return False
 
     def _read_body(self) -> bytes:
@@ -599,6 +805,23 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0:
             return b""
         return self.rfile.read(min(length, MAX_BODY_BYTES))
+
+    def _json_body(self) -> dict | None:
+        """Read and parse the request body, answering in the OpenAI error shape."""
+        raw = self._read_body()
+        try:
+            body = json.loads(raw or b"{}")
+        except json.JSONDecodeError as exc:
+            self._error(
+                400,
+                f"We could not parse the JSON body of your request: {exc.msg}.",
+                code="invalid_json",
+            )
+            return None
+        if not isinstance(body, dict):
+            self._error(400, "Request body must be a JSON object.", code="invalid_json")
+            return None
+        return body
 
     def _mode(self) -> str:
         if self.state.config.antigravity:
@@ -749,33 +972,6 @@ class Handler(BaseHTTPRequestHandler):
             "x-ratelimit-reset-tokens": fmt_duration(snap["reset_tokens_in"]),
         }
 
-    def _rate_limit_error(
-        self, spec: ModelSpec, reason: str, requested: int, started: float, request_id: str
-    ) -> None:
-        snap = self.state.snapshot(spec)
-        retry_in = snap["reset_tokens_in"] if reason == "tokens" else snap["reset_requests_in"]
-        if reason == "tokens":
-            message = (
-                f"Rate limit reached for {spec.id} in organization {MOCK_ORG} on tokens per min (TPM): "
-                f"Limit {int(snap['limit_tokens'])}, Used {int(snap['limit_tokens'])}, "
-                f"Requested {requested}. Please try again in {fmt_duration(retry_in)}."
-            )
-        else:
-            message = (
-                f"Rate limit reached for {spec.id} in organization {MOCK_ORG} on requests per min (RPM): "
-                f"Limit {int(snap['limit_requests'])}, Used {int(snap['limit_requests'])}, "
-                f"Requested {requested}. Please try again in {fmt_duration(retry_in)}."
-            )
-        headers = self._limit_headers(spec, request_id, started)
-        headers["retry-after"] = str(max(1, math.ceil(retry_in)))
-        self._error(
-            429,
-            message,
-            type_="rate_limit_error",
-            code="rate_limit_exceeded",
-            headers=headers,
-        )
-
     # -- routes --
 
     def do_GET(self) -> None:
@@ -851,6 +1047,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         backend = self.antigravity
+        if path == "/v1/messages":
+            return self._messages()
+        if path == "/v1/messages/count_tokens":
+            return self._count_tokens()
+        if path == "/v1/responses":
+            return self._responses()
         if backend is not None and path == "/v1/chat/completions":
             return self._antigravity_chat(backend)
         if path != "/v1/chat/completions":
@@ -913,15 +1115,9 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def _antigravity_chat(self, backend: "AntigravityBackend") -> None:
-        raw = self._read_body()
-        try:
-            body = json.loads(raw or b"{}")
-        except json.JSONDecodeError as exc:
-            return self._error(
-                400, f"We could not parse the JSON body of your request: {exc.msg}.", code="invalid_json"
-            )
-        if not isinstance(body, dict):
-            return self._error(400, "Request body must be a JSON object.", code="invalid_json")
+        body = self._json_body()
+        if body is None:
+            return
 
         request_id = "req_" + uuid.uuid4().hex[:24]
         if body.get("stream"):
@@ -1120,129 +1316,309 @@ class Handler(BaseHTTPRequestHandler):
             }
             self._save_record(record, started)
 
+    # -- anthropic messages and openai responses --
+
+    def _chat_payload(self, chat: dict) -> dict:
+        """Answer a chat.completions body with whichever backend is active."""
+        backend = self.antigravity
+        if backend is not None:
+            return backend.complete(chat)
+        return mock_completion(chat, self.state)
+
+    def _chat_events(self, chat: dict) -> Iterator[dict]:
+        """Stream a chat.completions body; validation runs before the SSE headers."""
+        backend = self.antigravity
+        if backend is not None:
+            backend.resolve(chat)
+            return backend.stream(chat)
+        return mock_events(mock_completion(chat, self.state), self.state.config.chunk_delay)
+
+    def _write_event(self, name: str, payload: dict) -> None:
+        data = json.dumps(payload, ensure_ascii=False).encode()
+        self._write_chunk(b"event: " + name.encode() + b"\ndata: " + data + b"\n\n")
+
+    def _journal_error(self, record: dict, exc: Exception, started: float) -> None:
+        record["status"] = "error"
+        record["error"] = {
+            "message": str(exc),
+            "code": getattr(exc, "code", None) or "upstream_error",
+            "status": getattr(exc, "status", None),
+        }
+        self._save_record(record, started)
+
+    def _send_protocol_error(self, exc: Exception, *, protocol: str) -> None:
+        status = getattr(exc, "status", None) or 502
+        headers = getattr(exc, "headers", None)
+        if protocol == "anthropic":
+            kind = ANTHROPIC_ERROR_TYPES.get(status, "api_error")
+            return self._send_json(
+                status, {"type": "error", "error": {"type": kind, "message": str(exc)}}, headers
+            )
+        self._error(
+            status,
+            str(exc),
+            type_=getattr(exc, "type_", None)
+            or ("api_error" if status >= 500 else "invalid_request_error"),
+            code=getattr(exc, "code", None) or "upstream_error",
+            param=getattr(exc, "param", None),
+            headers=headers,
+        )
+
+    def _messages(self) -> None:
+        started = time.perf_counter()
+        request_id = "req_" + uuid.uuid4().hex[:24]
+        body = self._json_body()
+        if body is None:
+            return
+        chat = anthropic_api.to_chat_request(body)
+        streaming = bool(body.get("stream"))
+        record = self._new_record(chat, mode=self._mode(), stream=streaming)
+        if streaming:
+            return self._messages_stream(chat, body, record, started, request_id)
+
+        try:
+            payload = self._chat_payload(chat)
+        except (RequestError, AntigravityError) as exc:
+            self._journal_error(record, exc, started)
+            return self._send_protocol_error(exc, protocol="anthropic")
+
+        message = anthropic_api.message_from_chat(
+            payload,
+            model=str(chat.get("model") or ""),
+            thinking=anthropic_api.thinking_enabled(body),
+        )
+        record["model"] = message["model"]
+        record["usage"] = usage_summary(payload.get("usage"))
+        record["response"] = {
+            "text": "".join(
+                str(block.get("text") or "")
+                for block in message["content"]
+                if block["type"] == "text"
+            ),
+            "reasoning": "".join(
+                str(block.get("thinking") or "")
+                for block in message["content"]
+                if block["type"] == "thinking"
+            ),
+            "tool_calls": [
+                {"name": block.get("name"), "arguments": json.dumps(block.get("input"), ensure_ascii=False)}
+                for block in message["content"]
+                if block["type"] == "tool_use"
+            ],
+        }
+        self._save_record(record, started)
+        self._send_json(200, message, {"x-request-id": request_id})
+
+    def _messages_stream(
+        self, chat: dict, body: dict, record: dict, started: float, request_id: str
+    ) -> None:
+        try:
+            events = self._chat_events(chat)
+        except (RequestError, AntigravityError) as exc:
+            self._journal_error(record, exc, started)
+            return self._send_protocol_error(exc, protocol="anthropic")
+
+        message_id = "msg_" + uuid.uuid4().hex[:24]
+        model = str(chat.get("model") or "")
+        input_tokens = prompt_tokens_for(chat.get("messages") or [], chat.get("tools"))
+        acc: dict[str, Any] = {"text": [], "reasoning": [], "tool_calls": [], "usage": None}
+        self._open_sse(request_id)
+
+        status = "ok"
+        try:
+            for name, payload in anthropic_api.stream_events(
+                tap_events(events, acc),
+                model=model,
+                message_id=message_id,
+                input_tokens=input_tokens,
+                thinking=anthropic_api.thinking_enabled(body),
+            ):
+                self._write_event(name, payload)
+            self._close_sse()
+        except (BrokenPipeError, ConnectionResetError):
+            status = "aborted"
+            record["interrupted"] = True
+        except (RequestError, AntigravityError) as exc:
+            status = "error"
+            record["error"] = {
+                "message": str(exc),
+                "code": getattr(exc, "code", None) or "upstream_error",
+                "status": getattr(exc, "status", None),
+            }
+            kind = ANTHROPIC_ERROR_TYPES.get(getattr(exc, "status", None) or 502, "api_error")
+            try:
+                self._write_event(
+                    "error", {"type": "error", "error": {"type": kind, "message": str(exc)}}
+                )
+                self._close_sse()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        finally:
+            record["status"] = status
+            record["usage"] = usage_summary(acc["usage"])
+            record["response"] = {
+                "text": "".join(acc["text"]),
+                "reasoning": "".join(acc["reasoning"]),
+                "tool_calls": acc["tool_calls"],
+            }
+            self._save_record(record, started)
+
+    def _count_tokens(self) -> None:
+        body = self._json_body()
+        if body is None:
+            return
+        chat = anthropic_api.to_chat_request(body)
+        tokens = prompt_tokens_for(chat.get("messages") or [], chat.get("tools"))
+        self._send_json(200, {"input_tokens": tokens})
+
+    def _responses(self) -> None:
+        started = time.perf_counter()
+        request_id = "req_" + uuid.uuid4().hex[:24]
+        body = self._json_body()
+        if body is None:
+            return
+        chat = responses_api.to_chat_request(body)
+        streaming = bool(body.get("stream"))
+        record = self._new_record(chat, mode=self._mode(), stream=streaming)
+        if streaming:
+            return self._responses_stream(chat, body, record, started, request_id)
+
+        try:
+            payload = self._chat_payload(chat)
+        except (RequestError, AntigravityError) as exc:
+            self._journal_error(record, exc, started)
+            return self._send_protocol_error(exc, protocol="responses")
+
+        response = responses_api.response_from_chat(
+            payload, body, model=str(chat.get("model") or "")
+        )
+        record["model"] = response["model"]
+        record["usage"] = usage_summary(payload.get("usage"))
+        record["response"] = {
+            "text": "".join(
+                str(part.get("text") or "")
+                for item in response["output"]
+                if item["type"] == "message"
+                for part in item["content"]
+            ),
+            "reasoning": "",
+            "tool_calls": [
+                {"name": item["name"], "arguments": item["arguments"]}
+                for item in response["output"]
+                if item["type"] == "function_call"
+            ],
+        }
+        self._save_record(record, started)
+        self._send_json(200, response, {"x-request-id": request_id})
+
+    def _responses_stream(
+        self, chat: dict, body: dict, record: dict, started: float, request_id: str
+    ) -> None:
+        try:
+            events = self._chat_events(chat)
+        except (RequestError, AntigravityError) as exc:
+            self._journal_error(record, exc, started)
+            return self._send_protocol_error(exc, protocol="responses")
+
+        model = str(chat.get("model") or "")
+        acc: dict[str, Any] = {"text": [], "reasoning": [], "tool_calls": [], "usage": None}
+        self._open_sse(request_id)
+
+        status = "ok"
+        try:
+            for name, payload in responses_api.stream_events(
+                tap_events(events, acc), body=body, model=model
+            ):
+                self._write_event(name, payload)
+            self._close_sse()
+        except (BrokenPipeError, ConnectionResetError):
+            status = "aborted"
+            record["interrupted"] = True
+        except (RequestError, AntigravityError) as exc:
+            status = "error"
+            record["error"] = {
+                "message": str(exc),
+                "code": getattr(exc, "code", None) or "upstream_error",
+                "status": getattr(exc, "status", None),
+            }
+            try:
+                failed = responses_api.failed_response(
+                    body,
+                    model,
+                    {"code": getattr(exc, "code", None) or "api_error", "message": str(exc)},
+                )
+                self._write_event("response.failed", {"type": "response.failed", "response": failed})
+                self._close_sse()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        finally:
+            record["status"] = status
+            record["usage"] = usage_summary(acc["usage"])
+            record["response"] = {
+                "text": "".join(acc["text"]),
+                "reasoning": "".join(acc["reasoning"]),
+                "tool_calls": acc["tool_calls"],
+            }
+            self._save_record(record, started)
+
+    def _open_sse(self, request_id: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("x-request-id", request_id)
+        self.end_headers()
+
+    def _close_sse(self) -> None:
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+
     # -- chat completions --
 
     def _handle_chat(self, started: float, request_id: str) -> None:
-        raw = self._read_body()
+        body = self._json_body()
+        if body is None:
+            return
         try:
-            body = json.loads(raw or b"{}")
-        except json.JSONDecodeError as exc:
+            payload = mock_completion(body, self.state)
+        except RequestError as exc:
             return self._error(
-                400, f"We could not parse the JSON body of your request: {exc.msg}.", code="invalid_json"
-            )
-        if not isinstance(body, dict):
-            return self._error(400, "Request body must be a JSON object.", code="invalid_json")
-
-        model_id = body.get("model")
-        if not isinstance(model_id, str) or not model_id:
-            return self._error(
-                400, "you must provide a model parameter", code="missing_required_parameter", param="model"
-            )
-        spec = MODELS_BY_ID.get(model_id)
-        if spec is None:
-            return self._error(
-                404,
-                f"The model `{model_id}` does not exist or you do not have access to it.",
-                code="model_not_found",
-                param="model",
+                exc.status,
+                str(exc),
+                type_=exc.type_ or "invalid_request_error",
+                code=exc.code,
+                param=exc.param,
+                headers=exc.headers,
             )
 
-        messages = body.get("messages")
-        if not isinstance(messages, list) or not messages:
-            return self._error(
-                400, "'messages' must be a non-empty array.", code="invalid_value", param="messages"
-            )
-
-        if (body.get("n") or 1) != 1:
-            return self._error(
-                400, "'n' other than 1 is not supported by this server.", code="unsupported_value", param="n"
-            )
-
-        effort = body.get("reasoning_effort") or "medium"
-        if effort not in spec.efforts:
-            supported = ", ".join(f"'{value}'" for value in spec.efforts)
-            return self._error(
-                400,
-                f"Unsupported value: '{effort}' is not supported with the '{spec.id}' model. "
-                f"Supported values are: {supported}.",
-                code="unsupported_value",
-                param="reasoning_effort",
-            )
-
-        max_tokens = body.get("max_completion_tokens")
-        if max_tokens is None:
-            max_tokens = body.get("max_tokens")
-        if max_tokens is None:
-            max_tokens = 4096
-        if not isinstance(max_tokens, int) or max_tokens <= 0:
-            return self._error(
-                400,
-                "'max_completion_tokens' must be a positive integer.",
-                code="invalid_value",
-                param="max_completion_tokens",
-            )
-
-        prompt_tokens = prompt_tokens_for(messages, body.get("tools"))
-        if prompt_tokens > spec.context:
-            return self._error(
-                400,
-                f"This model's maximum context length is {spec.context} tokens. "
-                f"However, your messages resulted in {prompt_tokens} tokens.",
-                code="context_length_exceeded",
-                param="messages",
-            )
-
-        admitted, reason = self.state.admit(spec, prompt_tokens)
-        if not admitted:
-            requested = prompt_tokens if reason == "tokens" else 1
-            return self._rate_limit_error(spec, reason, requested, started, request_id)
-
-        reply = build_reply(spec, effort, messages)
-        reasoning_tokens = min(REASONING_TOKENS.get(effort, 0), max_tokens)
-        text_tokens = estimate_tokens(reply)
-        completion_tokens = min(max_tokens, text_tokens + reasoning_tokens)
-        reasoning_reported = min(reasoning_tokens, max(0, completion_tokens - text_tokens))
-        self.state.charge_tokens(spec, completion_tokens)
-        with self.state.lock:
-            self.state.requests_total += 1
-
-        usage = {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens,
-            "completion_tokens_details": {"reasoning_tokens": reasoning_reported},
-        }
-        completion_id = "chatcmpl-" + uuid.uuid4().hex[:24]
-        created = int(time.time())
+        spec = MODELS_BY_ID[str(payload["model"])]
+        usage = payload["usage"]
+        reply = str((payload["choices"][0]["message"].get("content")) or "")
         headers = self._limit_headers(spec, request_id, started)
         record = self._new_record(
-            body, mode="mock", stream=bool(body.get("stream")), model=spec.id, effort=effort
+            body,
+            mode="mock",
+            stream=bool(body.get("stream")),
+            model=spec.id,
+            effort=str(body.get("reasoning_effort") or "medium"),
         )
         record["usage"] = usage_summary(usage)
         record["response"] = {"text": reply, "reasoning": "", "tool_calls": []}
 
         if body.get("stream"):
             return self._stream_chat(
-                spec, body, completion_id, created, reply, usage, headers, record, started
+                spec,
+                body,
+                str(payload["id"]),
+                int(payload["created"]),
+                reply,
+                usage,
+                headers,
+                record,
+                started,
             )
 
         self._save_record(record, started)
-        payload = {
-            "id": completion_id,
-            "object": "chat.completion",
-            "created": created,
-            "model": spec.id,
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": reply, "refusal": None},
-                    "finish_reason": "stop",
-                    "logprobs": None,
-                }
-            ],
-            "usage": usage,
-            "system_fingerprint": SYSTEM_FINGERPRINT,
-        }
         self._send_json(200, payload, headers)
 
     def _stream_chat(

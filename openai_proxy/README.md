@@ -26,6 +26,9 @@ token).
 | `GET /v1/models` | Model list in OpenAI format |
 | `GET /v1/models/{id}` | Single model or 404 `model_not_found` |
 | `POST /v1/chat/completions` | Chat completion, SSE streaming, usage, rate limits |
+| `POST /v1/messages` | Anthropic Messages protocol, including `tool_use` and SSE |
+| `POST /v1/messages/count_tokens` | Estimated `input_tokens` for a Messages request |
+| `POST /v1/responses` | OpenAI Responses protocol, including `function_call` and SSE |
 | `GET /v1/limits` | Account quota: model groups, `5h` and `weekly` windows (`--antigravity`) |
 | `GET /mock/limits` | Rate-limit counters (not part of the OpenAI API) |
 | `GET /` | Browser dashboard: requests, tokens, quota (ru/en) |
@@ -148,6 +151,34 @@ bridge reloads it from the keyring.
 A token can also be supplied via a file (`--token-file`) or `$AGY_TOKEN` using
 the same JSON format as the keyring. Token values are never printed or logged.
 
+## Claude Code and Codex
+
+Two more wire protocols sit on top of the same Chat Completions core, so an
+agent that speaks only its own protocol needs no separate adapter. Point Claude
+Code's `ANTHROPIC_BASE_URL` at `http://127.0.0.1:8787` and Codex's provider base
+URL at `http://127.0.0.1:8787/v1`.
+
+Both routes translate the request, run it through the active backend, and
+translate the answer back, including SSE. `POST /v1/messages` (Anthropic) covers
+`system`, `user` and `assistant` roles, `tool_use` / `tool_result` history,
+custom tools (`input_schema`) with `tool_choice`, `stop_sequences`,
+`max_tokens`, `temperature`, `top_p`, and `thinking` (mapped onto
+`reasoning_effort`); `POST /v1/messages/count_tokens` answers with the same
+approximate count the server uses for limits. `POST /v1/responses` (OpenAI)
+covers `instructions`, `input` as a string or as items (`message`,
+`function_call`, `function_call_output`), `function` tools with `tool_choice`,
+`max_output_tokens`, `text.format` and `reasoning.effort`, and streams the
+`response.*` event sequence.
+
+Both work in `mock` and `--antigravity` mode; in `--upstream` mode `/v1/*` is
+forwarded verbatim, so these routes stay unavailable there. With `--api-key`,
+Anthropic clients may send the key in `x-api-key` as well as in
+`Authorization: Bearer`, and errors come back in the Anthropic envelope.
+Server-side Anthropic tools (`web_search`, `computer_*`) and built-in Responses
+tools (`web_search`, `file_search`) have no upstream equivalent and are dropped
+from the translated request; images and `previous_response_id` are not
+translated either.
+
 ## Dashboard
 
 `http://127.0.0.1:8787/` serves a single-file dashboard (`dashboard.html`: no
@@ -203,7 +234,7 @@ supplied via `$OPENAI_API_KEY`.
 ## Tests
 
 ```sh
-python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antigravity openai_proxy.tests.test_dashboard -v
+python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antigravity openai_proxy.tests.test_dashboard openai_proxy.tests.test_anthropic openai_proxy.tests.test_responses -v
 ```
 
 Covered: model listing, response shape and usage, prompt-token growth, effort
@@ -218,7 +249,11 @@ fallback, JSON schema sanitization; for `/v1/limits` — group/window parsing,
 `User-Agent` formatting and transmission; for the journal and dashboard —
 token breakdown and prefix matching, JSONL round trip plus file mode, filters
 and search, overview/detail endpoints, streaming records, and the API-key gate
-(page open, data behind the key).
+(page open, data behind the key). The Messages and Responses routes are covered
+twice: their translation as pure functions (roles, tool history, tool choices,
+stop reasons, event order) and end to end — against the mock server with
+streaming, and against the bridge with a fake upstream client, so `system`,
+`tools` and tool results are checked in the request the bridge actually sends.
 
 ## Known Limits
 
@@ -240,6 +275,7 @@ and search, overview/detail endpoints, streaming records, and the API-key gate
 - `reasoning_effort` is passed as a model ID suffix (`-low`..`-max`, default
   `medium`) rather than a separate field; values outside that set (`minimal`,
   `false`) map to `medium`.
-- Images and `/v1/responses` are not supported; only `function` tools are
-  translated, other tool types return `400`.
+- Images are not supported on any route. `/v1/messages` and `/v1/responses`
+  translate custom `function` tools only; server-side and built-in tools are
+  dropped from the request rather than emulated.
 - `mock` mode estimates tokens approximately without a tokenizer dependency.
