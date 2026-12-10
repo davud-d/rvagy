@@ -64,7 +64,7 @@ not on a bare card.
 | --- | --- | --- |
 | 0:00–0:06 | what it is | headline and the real startup output |
 | 0:06–0:14 | two modes | `curl /healthz`, `mode: mock` |
-| 0:14–0:23 | catalog | `/v1/models` scrolling to `o4-mini` |
+| 0:14–0:23 | catalog | `/v1/models` scrolling to `gemini-4-hydrogen` |
 | 0:23–0:35 | first request | command typed, JSON scrolling, `content` and `total_tokens` highlighted |
 | 0:35–0:45 | streaming | `"stream": true`, SSE chunks, `data: [DONE]` |
 | 0:45–0:54 | dashboard | the live screen: tokens, cache, chart, quota, models |

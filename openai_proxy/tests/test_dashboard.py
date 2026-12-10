@@ -10,7 +10,7 @@ from openai_proxy.request_log import RequestLog, usage_summary
 from openai_proxy.tests.test_server import API_KEY, CHAT, request, serve
 
 
-def make_record(identifier, prompt_text, *, model="gpt-5", status="ok", **usage):
+def make_record(identifier, prompt_text, *, model="claude-opus-5-5", status="ok", **usage):
     values = {"prompt": 0, "completion": 0, "total": 0, "cached": None, "reasoning": 0}
     values.update(usage)
     return {
@@ -153,7 +153,7 @@ class DashboardServerTest(unittest.TestCase):
         with serve() as base:
             request(base, "/v1/chat/completions", CHAT, method="POST")
             with_system = {
-                "model": "gpt-5",
+                "model": "claude-opus-5-5",
                 "messages": [
                     {"role": "system", "content": "be brief"},
                     {"role": "user", "content": "hello there"},
@@ -167,7 +167,7 @@ class DashboardServerTest(unittest.TestCase):
             self.assertEqual(overview["mode"], "mock")
             self.assertEqual(overview["total"], 2)
             self.assertEqual(len(overview["data"]), 2)
-            self.assertEqual(overview["data"][0]["requested_model"], "gpt-5")
+            self.assertEqual(overview["data"][0]["requested_model"], "claude-opus-5-5")
             self.assertGreater(overview["data"][0]["tokens"]["prompt"], 0)
             self.assertEqual(overview["summary"]["today"]["requests"], 2)
 
@@ -178,7 +178,7 @@ class DashboardServerTest(unittest.TestCase):
 
         self.assertEqual(detail["request"]["system"], "be brief")
         self.assertEqual(detail["request"]["user"], "hello there")
-        self.assertIn("[mock:gpt-5]", detail["response"]["text"])
+        self.assertIn("[mock:claude-opus-5-5]", detail["response"]["text"])
         self.assertEqual(detail["status"], "ok")
 
     def test_streaming_request_is_journaled(self):

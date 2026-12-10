@@ -48,7 +48,7 @@ def request(base, path, payload=None, *, method="GET", headers=None, raw=None):
         return exc.code, {key.lower(): value for key, value in exc.headers.items()}, exc.read()
 
 
-CHAT = {"model": "gpt-5", "messages": [{"role": "user", "content": "hello"}]}
+CHAT = {"model": "claude-opus-5-5", "messages": [{"role": "user", "content": "hello"}]}
 
 # Same key used in server config and request Authorization header.
 API_KEY = "sk-proxy-test-0123456789"
@@ -62,16 +62,18 @@ class ModelsTest(unittest.TestCase):
         payload = json.loads(body)
         self.assertEqual(payload["object"], "list")
         ids = {model["id"] for model in payload["data"]}
-        self.assertIn("gpt-5", ids)
-        self.assertIn("o4-mini", ids)
+        self.assertIn("claude-opus-5-5", ids)
+        self.assertIn("gemini-4-hydrogen", ids)
+        for model in payload["data"]:
+            self.assertIn(model["owned_by"], {"anthropic", "google"})
         for model in payload["data"]:
             self.assertEqual(model["object"], "model")
 
     def test_single_model(self):
         with serve() as base:
-            status, _, body = request(base, "/v1/models/gpt-5-mini")
+            status, _, body = request(base, "/v1/models/gemini-4-neon")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["id"], "gpt-5-mini")
+        self.assertEqual(json.loads(body)["id"], "gemini-4-neon")
 
     def test_unknown_model(self):
         with serve() as base:
@@ -88,11 +90,11 @@ class ChatTest(unittest.TestCase):
         payload = json.loads(body)
         self.assertEqual(payload["object"], "chat.completion")
         self.assertTrue(payload["id"].startswith("chatcmpl-"))
-        self.assertEqual(payload["model"], "gpt-5")
+        self.assertEqual(payload["model"], "claude-opus-5-5")
         choice = payload["choices"][0]
         self.assertEqual(choice["message"]["role"], "assistant")
         self.assertEqual(choice["finish_reason"], "stop")
-        self.assertIn("[mock:gpt-5]", choice["message"]["content"])
+        self.assertIn("[mock:claude-opus-5-5]", choice["message"]["content"])
         usage = payload["usage"]
         self.assertEqual(
             usage["total_tokens"], usage["prompt_tokens"] + usage["completion_tokens"]
@@ -107,13 +109,13 @@ class ChatTest(unittest.TestCase):
             "x-ratelimit-remaining-tokens",
         ):
             self.assertIn(name, headers)
-        self.assertEqual(headers["openai-model"], "gpt-5")
+        self.assertEqual(headers["openai-model"], "claude-opus-5-5")
 
     def test_prompt_tokens_grow_with_message(self):
         with serve() as base:
             _, _, short_body = request(base, "/v1/chat/completions", CHAT, method="POST")
             long_chat = {
-                "model": "gpt-5",
+                "model": "claude-opus-5-5",
                 "messages": [{"role": "user", "content": "hello " * 200}],
             }
             _, _, long_body = request(base, "/v1/chat/completions", long_chat, method="POST")
@@ -123,18 +125,18 @@ class ChatTest(unittest.TestCase):
 
     def test_effort_controls_reasoning_tokens(self):
         with serve() as base:
-            payload = dict(CHAT, reasoning_effort="minimal")
-            _, _, minimal_body = request(base, "/v1/chat/completions", payload, method="POST")
+            payload = dict(CHAT, reasoning_effort="low")
+            _, _, low_body = request(base, "/v1/chat/completions", payload, method="POST")
             payload = dict(CHAT, reasoning_effort="high")
             _, _, high_body = request(base, "/v1/chat/completions", payload, method="POST")
-        minimal = json.loads(minimal_body)["usage"]["completion_tokens_details"]["reasoning_tokens"]
+        low = json.loads(low_body)["usage"]["completion_tokens_details"]["reasoning_tokens"]
         high = json.loads(high_body)["usage"]["completion_tokens_details"]["reasoning_tokens"]
-        self.assertEqual(minimal, 0)
-        self.assertGreater(high, 0)
+        self.assertGreater(low, 0)
+        self.assertGreater(high, low)
 
     def test_unsupported_effort(self):
         payload = {
-            "model": "o4-mini",
+            "model": "claude-opus-5-5",
             "messages": [{"role": "user", "content": "hi"}],
             "reasoning_effort": "minimal",
         }
@@ -189,7 +191,7 @@ class ChatTest(unittest.TestCase):
         text = "".join(
             event["choices"][0]["delta"].get("content", "") for event in events if event["choices"]
         )
-        self.assertIn("[mock:gpt-5]", text)
+        self.assertIn("[mock:claude-opus-5-5]", text)
         self.assertEqual(events[-2]["choices"][0]["finish_reason"], "stop")
         usage = events[-1]["usage"]
         self.assertEqual(usage["total_tokens"], usage["prompt_tokens"] + usage["completion_tokens"])
@@ -224,8 +226,8 @@ class LimitsTest(unittest.TestCase):
         payload = json.loads(body)
         self.assertEqual(payload["mode"], "mock")
         self.assertEqual(payload["requests_served"], 1)
-        gpt5 = payload["models"]["gpt-5"]
-        self.assertEqual(gpt5["remaining_requests"], gpt5["limit_requests"] - 1)
+        opus = payload["models"]["claude-opus-5-5"]
+        self.assertEqual(opus["remaining_requests"], opus["limit_requests"] - 1)
 
 
 class AuthTest(unittest.TestCase):

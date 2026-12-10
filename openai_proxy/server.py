@@ -152,7 +152,10 @@ def dashboard_page() -> bytes:
 
 
 # Reasoning tokens reported in usage for each effort level in mock mode.
-REASONING_TOKENS = {"minimal": 0, "low": 128, "medium": 512, "high": 2048}
+# The levels are Antigravity's, not OpenAI's: the bridge appends one of them to
+# the model ID (`claude-opus-5-5-high`), so the mock accepts the same set.
+REASONING_TOKENS = {"low": 128, "medium": 512, "high": 2048, "xhigh": 4096, "max": 8192}
+EFFORTS = tuple(REASONING_TOKENS)
 
 
 # --- model catalog ----------------------------------------------------------
@@ -168,14 +171,16 @@ class ModelSpec:
     efforts: tuple[str, ...]
     rpm: int
     tpm: int
-    owned_by: str = "openai"
+    owned_by: str = "antigravity"
 
 
+# The IDs are the ones Antigravity serves, without the effort suffix the bridge
+# appends; sizes and rate limits are placeholders, like the rest of mock mode.
 MODELS: tuple[ModelSpec, ...] = (
-    ModelSpec("gpt-5", 1754870400, 400_000, ("minimal", "low", "medium", "high"), 500, 500_000),
-    ModelSpec("gpt-5-mini", 1754870400, 400_000, ("minimal", "low", "medium", "high"), 1_000, 2_000_000),
-    ModelSpec("gpt-5-nano", 1754870400, 400_000, ("minimal", "low", "medium", "high"), 2_000, 4_000_000),
-    ModelSpec("o4-mini", 1745020800, 200_000, ("low", "medium", "high"), 500, 500_000),
+    ModelSpec("claude-opus-5-5", 1754870400, 400_000, EFFORTS, 500, 500_000, owned_by="anthropic"),
+    ModelSpec("claude-sonnet-5-5", 1754870400, 400_000, EFFORTS, 1_000, 2_000_000, owned_by="anthropic"),
+    ModelSpec("gemini-4-neon", 1754870400, 400_000, EFFORTS, 1_000, 2_000_000, owned_by="google"),
+    ModelSpec("gemini-4-hydrogen", 1754870400, 400_000, EFFORTS, 2_000, 4_000_000, owned_by="google"),
 )
 MODELS_BY_ID = {spec.id: spec for spec in MODELS}
 

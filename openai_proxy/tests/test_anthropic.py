@@ -61,7 +61,7 @@ def sse_events(raw: bytes) -> list[tuple[str, dict]]:
 
 
 MESSAGE = {
-    "model": "gpt-5",
+    "model": "claude-opus-5-5",
     "max_tokens": 256,
     "system": "You are terse.",
     "messages": [{"role": "user", "content": [{"type": "text", "text": "hello"}]}],
@@ -120,7 +120,7 @@ class FakeAntigravity:
 class TranslationTest(unittest.TestCase):
     def test_system_tools_and_history(self):
         body = {
-            "model": "gpt-5",
+            "model": "claude-opus-5-5",
             "max_tokens": 100,
             "system": [{"type": "text", "text": "be brief"}],
             "messages": [
@@ -169,7 +169,7 @@ class TranslationTest(unittest.TestCase):
         self.assertEqual(chat["max_tokens"], 100)
 
     def test_not_required_fields_are_left_out(self):
-        chat = to_chat_request({"model": "gpt-5", "messages": [{"role": "user", "content": "hi"}]})
+        chat = to_chat_request({"model": "claude-opus-5-5", "messages": [{"role": "user", "content": "hi"}]})
         self.assertNotIn("tools", chat)
         self.assertNotIn("tool_choice", chat)
         self.assertNotIn("max_tokens", chat)
@@ -177,7 +177,7 @@ class TranslationTest(unittest.TestCase):
     def test_server_tools_are_dropped(self):
         chat = to_chat_request(
             {
-                "model": "gpt-5",
+                "model": "claude-opus-5-5",
                 "messages": [{"role": "user", "content": "hi"}],
                 "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}],
             }
@@ -187,7 +187,7 @@ class TranslationTest(unittest.TestCase):
     def test_thinking_maps_to_effort(self):
         chat = to_chat_request(
             {
-                "model": "gpt-5",
+                "model": "claude-opus-5-5",
                 "messages": [{"role": "user", "content": "hi"}],
                 "thinking": {"type": "enabled", "budget_tokens": 4096},
             }
@@ -240,7 +240,7 @@ class TranslationTest(unittest.TestCase):
             },
             {"finish": "tool_calls", "usage": {"completion_tokens": 7}},
         ]
-        out = list(stream_events(events, model="gpt-5", message_id="msg_1", input_tokens=5))
+        out = list(stream_events(events, model="claude-opus-5-5", message_id="msg_1", input_tokens=5))
         names = [name for name, _ in out]
 
         self.assertEqual(names[0], "message_start")
@@ -259,7 +259,7 @@ class TranslationTest(unittest.TestCase):
         self.assertEqual(len(stops), 2)  # one text block, one tool block
 
     def test_stream_events_without_content(self):
-        out = list(stream_events([], model="gpt-5", message_id="msg_1", input_tokens=3))
+        out = list(stream_events([], model="claude-opus-5-5", message_id="msg_1", input_tokens=3))
         names = [name for name, _ in out]
         self.assertEqual(names, ["message_start", "content_block_start", "content_block_stop", "message_delta", "message_stop"])
 
@@ -272,11 +272,11 @@ class MockRouteTest(unittest.TestCase):
         payload = json.loads(raw)
         self.assertEqual(payload["type"], "message")
         self.assertEqual(payload["role"], "assistant")
-        self.assertEqual(payload["model"], "gpt-5")
+        self.assertEqual(payload["model"], "claude-opus-5-5")
         self.assertEqual(payload["stop_reason"], "end_turn")
         self.assertTrue(payload["id"].startswith("msg_"))
         self.assertEqual(payload["content"][0]["type"], "text")
-        self.assertIn("[mock:gpt-5]", payload["content"][0]["text"])
+        self.assertIn("[mock:claude-opus-5-5]", payload["content"][0]["text"])
         self.assertGreater(payload["usage"]["input_tokens"], 0)
         self.assertGreater(payload["usage"]["output_tokens"], 0)
         self.assertIn("x-request-id", {key.lower() for key in headers})
@@ -306,7 +306,7 @@ class MockRouteTest(unittest.TestCase):
             for name, payload in events
             if name == "content_block_delta" and payload["delta"]["type"] == "text_delta"
         )
-        self.assertIn("[mock:gpt-5]", text)
+        self.assertIn("[mock:claude-opus-5-5]", text)
         self.assertEqual(events[-2][1]["delta"]["stop_reason"], "end_turn")
 
     def test_unknown_model_error_shape(self):

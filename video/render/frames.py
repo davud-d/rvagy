@@ -255,7 +255,7 @@ def s_modes(d, img, t):
 @scene(9)
 def s_catalog(d, img, t):
     d.text((M, 140), "каталог моделей", font=inter(60, 600), fill=TEXT)
-    d.text((M, 226), "GET /v1/models — тот же список, что у OpenAI.", font=inter(32), fill=DIM)
+    d.text((M, 226), "GET /v1/models — тот же формат ответа, что у OpenAI.", font=inter(32), fill=DIM)
     box = (M, 300, CW, 700)
     panel(d, box, "curl · 127.0.0.1:8787")
     rows = [("cmd", "curl -fsS http://127.0.0.1:8787/v1/models | python3 -m json.tool")]
@@ -277,7 +277,7 @@ def s_first(d, img, t):
     rows = [
         ("cmd", "curl -fsS http://127.0.0.1:8787/v1/chat/completions \\"),
         ("cont", "-H 'Content-Type: application/json' \\"),
-        ("cont", "-d '{\"model\":\"gpt-5\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}]}'"),
+        ("cont", "-d '{\"model\":\"claude-opus-5-5\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}]}'"),
     ]
     for line in CHAT:
         if '"content"' in line or '"total_tokens"' in line:
@@ -298,7 +298,7 @@ def s_stream(d, img, t):
     rows = [
         ("cmd", "curl -fsS -N http://127.0.0.1:8787/v1/chat/completions \\"),
         ("cont", "-H 'Content-Type: application/json' \\"),
-        ("cont", "-d '{\"model\":\"gpt-5\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}]}'"),
+        ("cont", "-d '{\"model\":\"claude-opus-5-5\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}]}'"),
     ]
     for line in STREAM:
         if not line.strip():
@@ -370,7 +370,7 @@ PY_CODE = [
     '    api_key=os.getenv("RVAGY_KEY", "local"),',
     ")",
     "reply = client.chat.completions.create(",
-    '    model=os.getenv("RVAGY_MODEL", "gpt-5"),',
+    '    model=os.getenv("RVAGY_MODEL", "claude-opus-5-5"),',
     '    messages=[{"role": "user", "content": "Say hello."}],',
     ")",
     "print(reply.choices[0].message.content)",

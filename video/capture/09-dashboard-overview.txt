@@ -2,16 +2,16 @@
     "object": "overview",
     "mode": "mock",
     "version": "0.1.0",
-    "server_time": 1796922004.4048457,
+    "server_time": 1796926082.0596519,
     "summary": {
         "today": {
-            "date": "2026-12-10",
+            "date": "2026-12-11",
             "requests": 4,
             "ok": 4,
             "errors": 0,
             "prompt": 44,
-            "completion": 1702,
-            "total": 1746,
+            "completion": 1708,
+            "total": 1752,
             "reused": 12,
             "new": 32,
             "cached": 0,
@@ -20,20 +20,12 @@
             "cache_estimated": 4,
             "models": [
                 {
-                    "id": "gpt-5",
-                    "total": 1746
+                    "id": "claude-opus-5-5",
+                    "total": 1752
                 }
             ]
         },
         "days": [
-            {
-                "date": "2026-11-27",
-                "requests": 0,
-                "prompt": 0,
-                "completion": 0,
-                "total": 0,
-                "reused": 0
-            },
             {
                 "date": "2026-11-28",
                 "requests": 0,
@@ -132,31 +124,39 @@
             },
             {
                 "date": "2026-12-10",
+                "requests": 0,
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "reused": 0
+            },
+            {
+                "date": "2026-12-11",
                 "requests": 4,
                 "prompt": 44,
-                "completion": 1702,
-                "total": 1746,
+                "completion": 1708,
+                "total": 1752,
                 "reused": 12
             }
         ],
         "requests_total": 4,
-        "last_request_at": 1796922004.3505316,
+        "last_request_at": 1796926082.0036054,
         "log_path": "/tmp/kvist-home/.local/state/openai-proxy/requests.jsonl"
     },
     "models": [
         {
-            "id": "gpt-5",
+            "id": "claude-opus-5-5",
             "requests": 4,
-            "total": 1746
+            "total": 1752
         }
     ],
     "data": [
         {
-            "id": "req_663b9c079fc6452892bc349c",
-            "time": 1796922004.3505316,
-            "iso": "2026-12-10T23:00:04+0600",
-            "model": "gpt-5",
-            "requested_model": "gpt-5",
+            "id": "req_03fa84f81d664bc6b5c99335",
+            "time": 1796926082.0036054,
+            "iso": "2026-12-11T00:08:02+0600",
+            "model": "claude-opus-5-5",
+            "requested_model": "claude-opus-5-5",
             "effort": "medium",
             "mode": "mock",
             "status": "ok",
@@ -167,8 +167,8 @@
             "tools": 0,
             "tokens": {
                 "prompt": 11,
-                "completion": 546,
-                "total": 557,
+                "completion": 548,
+                "total": 559,
                 "cached": null,
                 "matched": 4,
                 "reused": 4,
@@ -179,11 +179,11 @@
             "error": null
         },
         {
-            "id": "req_2c954d5eeb8f4f1e8a291518",
-            "time": 1796922004.3093677,
-            "iso": "2026-12-10T23:00:04+0600",
-            "model": "gpt-5",
-            "requested_model": "gpt-5",
+            "id": "req_5679b783d1054a07a84dc9f2",
+            "time": 1796926081.9598908,
+            "iso": "2026-12-11T00:08:01+0600",
+            "model": "claude-opus-5-5",
+            "requested_model": "claude-opus-5-5",
             "effort": "medium",
             "mode": "mock",
             "status": "ok",
@@ -206,11 +206,11 @@
             "error": null
         },
         {
-            "id": "req_0ff8a8db9f894eee965180df",
-            "time": 1796922004.2596354,
-            "iso": "2026-12-10T23:00:04+0600",
-            "model": "gpt-5",
-            "requested_model": "gpt-5",
+            "id": "req_84c0389326b34017a0bd89b5",
+            "time": 1796926081.9080913,
+            "iso": "2026-12-11T00:08:01+0600",
+            "model": "claude-opus-5-5",
+            "requested_model": "claude-opus-5-5",
             "effort": "medium",
             "mode": "mock",
             "status": "ok",
@@ -221,8 +221,8 @@
             "tools": 0,
             "tokens": {
                 "prompt": 11,
-                "completion": 546,
-                "total": 557,
+                "completion": 548,
+                "total": 559,
                 "cached": null,
                 "matched": 4,
                 "reused": 4,
@@ -233,11 +233,11 @@
             "error": null
         },
         {
-            "id": "req_95c5d174f7074cfba0512a7f",
-            "time": 1796922004.2170503,
-            "iso": "2026-12-10T23:00:04+0600",
-            "model": "gpt-5",
-            "requested_model": "gpt-5",
+            "id": "req_30ba439b2d0741c3b4381324",
+            "time": 1796926081.861925,
+            "iso": "2026-12-11T00:08:01+0600",
+            "model": "claude-opus-5-5",
+            "requested_model": "claude-opus-5-5",
             "effort": "medium",
             "mode": "mock",
             "status": "ok",
@@ -248,8 +248,8 @@
             "tools": 0,
             "tokens": {
                 "prompt": 11,
-                "completion": 546,
-                "total": 557,
+                "completion": 548,
+                "total": 559,
                 "cached": null,
                 "matched": 0,
                 "reused": 0,

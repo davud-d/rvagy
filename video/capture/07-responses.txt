@@ -1,23 +1,23 @@
 {
-    "id": "resp_f95ab771fe674f69a150ebec",
+    "id": "resp_d5891a121ec64acc89a4644d",
     "object": "response",
-    "created_at": 1796922004,
+    "created_at": 1796926082,
     "status": "completed",
     "error": null,
     "incomplete_details": null,
     "instructions": null,
     "max_output_tokens": null,
-    "model": "gpt-5",
+    "model": "claude-opus-5-5",
     "output": [
         {
             "type": "message",
-            "id": "msg_c12f273baa4f4ea496265f3e",
+            "id": "msg_540fb108f87a42a68dada40c",
             "status": "completed",
             "role": "assistant",
             "content": [
                 {
                     "type": "output_text",
-                    "text": "[mock:gpt-5] effort=medium, messages=1.\nlast user text: 'Say hello.'\nanswer generated locally by openai-proxy; no upstream was called.",
+                    "text": "[mock:claude-opus-5-5] effort=medium, messages=1.\nlast user text: 'Say hello.'\nanswer generated locally by openai-proxy; no upstream was called.",
                     "annotations": []
                 }
             ]
@@ -42,11 +42,11 @@
         "input_tokens_details": {
             "cached_tokens": 0
         },
-        "output_tokens": 546,
+        "output_tokens": 548,
         "output_tokens_details": {
             "reasoning_tokens": 512
         },
-        "total_tokens": 557
+        "total_tokens": 559
     },
     "user": null,
     "metadata": {}

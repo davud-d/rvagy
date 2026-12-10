@@ -2,28 +2,28 @@
     "object": "list",
     "data": [
         {
-            "id": "gpt-5",
+            "id": "claude-opus-5-5",
             "object": "model",
             "created": 1754870400,
-            "owned_by": "openai"
+            "owned_by": "anthropic"
         },
         {
-            "id": "gpt-5-mini",
+            "id": "claude-sonnet-5-5",
             "object": "model",
             "created": 1754870400,
-            "owned_by": "openai"
+            "owned_by": "anthropic"
         },
         {
-            "id": "gpt-5-nano",
+            "id": "gemini-4-neon",
             "object": "model",
             "created": 1754870400,
-            "owned_by": "openai"
+            "owned_by": "google"
         },
         {
-            "id": "o4-mini",
+            "id": "gemini-4-hydrogen",
             "object": "model",
-            "created": 1745020800,
-            "owned_by": "openai"
+            "created": 1754870400,
+            "owned_by": "google"
         }
     ]
 }

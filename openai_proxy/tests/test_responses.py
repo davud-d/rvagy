@@ -56,7 +56,7 @@ def sse_events(raw: bytes) -> list[tuple[str, dict]]:
 
 
 RESPONSE = {
-    "model": "gpt-5",
+    "model": "claude-opus-5-5",
     "instructions": "You are terse.",
     "input": "hello",
     "max_output_tokens": 256,
@@ -115,7 +115,7 @@ class FakeAntigravity:
 class TranslationTest(unittest.TestCase):
     def test_input_items_become_messages(self):
         body = {
-            "model": "gpt-5",
+            "model": "claude-opus-5-5",
             "instructions": "be brief",
             "input": [
                 {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "weather?"}]},
@@ -156,7 +156,7 @@ class TranslationTest(unittest.TestCase):
     def test_plain_string_input_and_builtin_tools(self):
         chat = to_chat_request(
             {
-                "model": "gpt-5",
+                "model": "claude-opus-5-5",
                 "input": "hi",
                 "tools": [{"type": "web_search"}, WEATHER_TOOL],
             }
@@ -191,7 +191,7 @@ class TranslationTest(unittest.TestCase):
                 "completion_tokens_details": {"reasoning_tokens": 2},
             },
         }
-        response = response_from_chat(payload, {"model": "gpt-5"})
+        response = response_from_chat(payload, {"model": "claude-opus-5-5"})
         self.assertEqual(response["object"], "response")
         self.assertEqual(response["status"], "completed")
         self.assertTrue(response["id"].startswith("resp_"))
@@ -206,13 +206,13 @@ class TranslationTest(unittest.TestCase):
 
     def test_length_finish_is_incomplete(self):
         payload = {"choices": [{"message": {"content": "cut"}, "finish_reason": "length"}], "usage": {}}
-        response = response_from_chat(payload, {"model": "gpt-5"})
+        response = response_from_chat(payload, {"model": "claude-opus-5-5"})
         self.assertEqual(response["status"], "incomplete")
         self.assertEqual(response["incomplete_details"], {"reason": "max_output_tokens"})
 
     def test_stream_events_text(self):
         events = [{"text": "hi "}, {"text": "there"}, {"finish": "stop", "usage": {"completion_tokens": 3}}]
-        out = list(stream_events(events, body={"model": "gpt-5"}, model="gpt-5"))
+        out = list(stream_events(events, body={"model": "claude-opus-5-5"}, model="claude-opus-5-5"))
         names = [name for name, _ in out]
 
         self.assertEqual(names[0], "response.created")
@@ -239,7 +239,7 @@ class TranslationTest(unittest.TestCase):
             },
             {"finish": "tool_calls", "usage": {"completion_tokens": 5}},
         ]
-        out = list(stream_events(events, body={"model": "gpt-5"}, model="gpt-5"))
+        out = list(stream_events(events, body={"model": "claude-opus-5-5"}, model="claude-opus-5-5"))
         names = [name for name, _ in out]
         self.assertIn("response.function_call_arguments.delta", names)
         self.assertIn("response.function_call_arguments.done", names)
@@ -257,13 +257,13 @@ class MockRouteTest(unittest.TestCase):
         payload = json.loads(raw)
         self.assertEqual(payload["object"], "response")
         self.assertEqual(payload["status"], "completed")
-        self.assertEqual(payload["model"], "gpt-5")
+        self.assertEqual(payload["model"], "claude-opus-5-5")
         self.assertEqual(payload["instructions"], "You are terse.")
         item = payload["output"][0]
         self.assertEqual(item["type"], "message")
         self.assertEqual(item["role"], "assistant")
         self.assertEqual(item["content"][0]["type"], "output_text")
-        self.assertIn("[mock:gpt-5]", item["content"][0]["text"])
+        self.assertIn("[mock:claude-opus-5-5]", item["content"][0]["text"])
         self.assertGreater(payload["usage"]["input_tokens"], 0)
         self.assertEqual(
             payload["usage"]["total_tokens"],
@@ -283,7 +283,7 @@ class MockRouteTest(unittest.TestCase):
         text = "".join(
             payload["delta"] for name, payload in events if name == "response.output_text.delta"
         )
-        self.assertIn("[mock:gpt-5]", text)
+        self.assertIn("[mock:claude-opus-5-5]", text)
         completed = events[-1][1]["response"]
         self.assertEqual(completed["status"], "completed")
         self.assertGreater(completed["usage"]["output_tokens"], 0)

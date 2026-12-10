@@ -51,30 +51,30 @@ def post(path, body):
 
 def seed_requests():
     post("/v1/chat/completions", {
-        "model": "gpt-5", "reasoning_effort": "high",
+        "model": "claude-opus-5-5", "reasoning_effort": "high",
         "messages": [
             {"role": "system", "content": "You are a code reviewer."},
             {"role": "user", "content": "Refactor this loop into a dict comprehension and explain the change."},
         ],
     })
     post("/v1/chat/completions", {
-        "model": "gpt-5-mini",
+        "model": "gemini-4-neon",
         "messages": [{"role": "user", "content": "What does x-ratelimit-remaining-tokens mean?"}],
     })
     post("/v1/chat/completions", {
-        "model": "o4-mini", "reasoning_effort": "low",
+        "model": "gemini-4-hydrogen", "reasoning_effort": "low",
         "messages": [{"role": "user", "content": "Write a unit test for a retry decorator with backoff."}],
     })
     post("/v1/chat/completions", {
-        "model": "gpt-5", "stream": True,
+        "model": "claude-opus-5-5", "stream": True,
         "messages": [{"role": "user", "content": "Summarise the OpenAI streaming response format."}],
     })
     post("/v1/messages", {
-        "model": "gpt-5", "max_tokens": 256,
+        "model": "claude-opus-5-5", "max_tokens": 256,
         "messages": [{"role": "user", "content": "Review this diff for missing null checks."}],
     })
     post("/v1/responses", {
-        "model": "gpt-5", "input": "List three edge cases for SSE reconnection.",
+        "model": "claude-opus-5-5", "input": "List three edge cases for SSE reconnection.",
     })
 
 
@@ -198,7 +198,7 @@ def main():
         clicked = evaluate(ws, """
             (() => {
               const rows = [...document.querySelectorAll('button, tr')]
-                .filter(el => (el.textContent || '').includes('gpt-5') &&
+                .filter(el => (el.textContent || '').includes('claude-opus-5-5') &&
                               (el.textContent || '').includes('high'));
               if (!rows.length) return 'none';
               rows[0].click();

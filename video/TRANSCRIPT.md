@@ -31,13 +31,15 @@ $ curl -fsS http://127.0.0.1:8787/healthz
 
 ## 0:14 — model catalog
 
-> GET /v1/models — тот же список, что у OpenAI.
+> GET /v1/models — тот же формат ответа, что у OpenAI.
 
 ```
 $ curl -fsS http://127.0.0.1:8787/v1/models | python3 -m json.tool
 ```
 
-The real response follows: `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `o4-mini`.
+The real response follows: `claude-opus-5-5`, `claude-sonnet-5-5`,
+`gemini-4-neon`, `gemini-4-hydrogen` — the IDs Antigravity serves, with the
+fake rate limits of mock mode.
 
 ## 0:23 — first request
 
@@ -46,10 +48,10 @@ The real response follows: `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `o4-mini`.
 ```
 $ curl -fsS http://127.0.0.1:8787/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5","messages":[{"role":"user","content":"Say hello."}]}'
+  -d '{"model":"claude-opus-5-5","messages":[{"role":"user","content":"Say hello."}]}'
 ```
 
-`content`, tagged `[mock:gpt-5]`, and `total_tokens` are highlighted in the
+`content`, tagged `[mock:claude-opus-5-5]`, and `total_tokens` are highlighted in the
 response.
 
 ## 0:35 — streaming

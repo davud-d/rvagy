@@ -11,12 +11,12 @@ curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS http://127.0.0.1:8787/v1/models
 curl -fsS http://127.0.0.1:8787/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5","messages":[{"role":"user","content":"Say hello."}]}'
+  -d '{"model":"claude-opus-5-5","messages":[{"role":"user","content":"Say hello."}]}'
 ```
 
-Look for `mode: "mock"` in the health response and `[mock:gpt-5]` in `choices[0].message.content`. For a stream, add `"stream":true` to the request object and `-N` to curl. Read `choices[0].delta.content` from the `data:` events until `data: [DONE]`.
+Look for `mode: "mock"` in the health response and `[mock:claude-opus-5-5]` in `choices[0].message.content`. For a stream, add `"stream":true` to the request object and `-N` to curl. Read `choices[0].delta.content` from the `data:` events until `data: [DONE]`.
 
-For a real reply, restart the server [in Antigravity mode](../README.md#install-and-run). This uses your `agy` account quota. Fetch `/v1/models` again and replace `gpt-5` with an `id` from `data`. The Python, Node and Rust examples also accept that ID in `RVAGY_MODEL`.
+For a real reply, restart the server [in Antigravity mode](../README.md#install-and-run). This uses your `agy` account quota. The mock catalog already uses the IDs Antigravity serves, so the same model works in both modes; `/v1/models` in Antigravity mode lists what your account actually has. The Python, Node and Rust examples also accept that ID in `RVAGY_MODEL`.
 
 Keep the server on loopback. If you set `OPENAI_PROXY_KEY` in the server environment, set `RVAGY_KEY` to the same value in the client terminal. Add `-H "Authorization: Bearer $RVAGY_KEY"` to the curl API requests. This key is for rvagy; do not give clients your `agy` OAuth token.
 
@@ -38,7 +38,7 @@ from openai import OpenAI
 client = OpenAI(base_url="http://127.0.0.1:8787/v1",
                 api_key=os.getenv("RVAGY_KEY", "local"))
 reply = client.chat.completions.create(
-    model=os.getenv("RVAGY_MODEL", "gpt-5"),
+    model=os.getenv("RVAGY_MODEL", "claude-opus-5-5"),
     messages=[{"role": "user", "content": "Say hello."}],
 )
 print(reply.choices[0].message.content)
@@ -58,7 +58,7 @@ const client = new OpenAI({
   apiKey: process.env.RVAGY_KEY || 'local',
 });
 const reply = await client.chat.completions.create({
-  model: process.env.RVAGY_MODEL || 'gpt-5',
+  model: process.env.RVAGY_MODEL || 'claude-opus-5-5',
   messages: [{ role: 'user', content: 'Say hello.' }],
 });
 console.log(reply.choices[0].message.content);
@@ -91,7 +91,7 @@ c++ -std=c++17 -x c++ docs/examples/chat.c -lcurl -o chat-cpp
 ./chat-cpp
 ```
 
-For Antigravity, change `gpt-5` in `body` to a model from the live catalog and rebuild. If you change the example to take a prompt from user input, encode it with a JSON library; quotes and newlines in a prompt need escaping.
+For Antigravity, `body` already names a model that exists in both catalogs; pick another `id` from the live one and rebuild if you want a different model. If you change the example to take a prompt from user input, encode it with a JSON library; quotes and newlines in a prompt need escaping.
 
 ## Coding agents
 

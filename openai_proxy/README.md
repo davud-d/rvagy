@@ -58,11 +58,16 @@ matching OpenAI's format.
 ## Models, Effort, and Tokens
 
 The mock catalog lives in `MODELS` inside `server.py`: id, context window,
-allowed `reasoning_effort` levels, and rpm/tpm limits. The model list and
-limits are placeholders (500 rpm / 500k tpm for `gpt-5`) and easy to adjust.
+allowed `reasoning_effort` levels, and rpm/tpm limits. The IDs are the ones
+Antigravity serves, without the effort suffix the bridge appends, so a client
+configured against the mock keeps the same model name in `--antigravity` mode;
+`owned_by` names the model family. Context windows, rate limits and `created`
+stamps are placeholders (500 rpm / 500k tpm for `claude-opus-5-5`) and easy to
+adjust.
 
-`reasoning_effort` is validated per model (`minimal | low | medium | high`,
-without `minimal` on `o4-mini`). Usage reports
+`reasoning_effort` is validated per model against the levels `agy --effort`
+accepts (`low | medium | high | xhigh | max`; the bridge appends the level to
+the model ID). Usage reports
 `completion_tokens_details.reasoning_tokens`, scaling with the requested effort.
 
 Tokens are estimated (~4 characters per token) — there is no tokenizer

@@ -4,7 +4,7 @@
 
 /* This source builds as either C or C++. libcurl writes the JSON to stdout. */
 int main(void) {
-    const char *body = "{\"model\":\"gpt-5\",\"messages\":["
+    const char *body = "{\"model\":\"claude-opus-5-5\",\"messages\":["
                        "{\"role\":\"user\",\"content\":\"Say hello.\"}]}";
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return 1;
     CURL *client = curl_easy_init();

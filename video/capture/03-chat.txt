@@ -1,14 +1,14 @@
 {
-    "id": "chatcmpl-df0e283c6ae64864830a0c3d",
+    "id": "chatcmpl-a590357f53354d2896722933",
     "object": "chat.completion",
-    "created": 1796922004,
-    "model": "gpt-5",
+    "created": 1796926081,
+    "model": "claude-opus-5-5",
     "choices": [
         {
             "index": 0,
             "message": {
                 "role": "assistant",
-                "content": "[mock:gpt-5] effort=medium, messages=1.\nlast user text: 'Say hello.'\nanswer generated locally by openai-proxy; no upstream was called.",
+                "content": "[mock:claude-opus-5-5] effort=medium, messages=1.\nlast user text: 'Say hello.'\nanswer generated locally by openai-proxy; no upstream was called.",
                 "refusal": null
             },
             "finish_reason": "stop",
@@ -17,8 +17,8 @@
     ],
     "usage": {
         "prompt_tokens": 11,
-        "completion_tokens": 546,
-        "total_tokens": 557,
+        "completion_tokens": 548,
+        "total_tokens": 559,
         "completion_tokens_details": {
             "reasoning_tokens": 512
         }

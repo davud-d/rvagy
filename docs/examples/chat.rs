@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::{env, error::Error};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let model = env::var("RVAGY_MODEL").unwrap_or_else(|_| "gpt-5".into());
+    let model = env::var("RVAGY_MODEL").unwrap_or_else(|_| "claude-opus-5-5".into());
     let mut request = Client::new()
         .post("http://127.0.0.1:8787/v1/chat/completions")
         .json(&json!({"model": model, "messages": [{"role": "user", "content": "Say hello."}]}));

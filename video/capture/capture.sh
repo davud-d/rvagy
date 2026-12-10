@@ -18,21 +18,21 @@ curl -fsS "$BASE/healthz" > "$OUT/01-healthz.txt" 2>&1
 curl -fsS "$BASE/v1/models" | python3 -m json.tool > "$OUT/02-models.txt" 2>&1
 curl -fsS "$BASE/v1/chat/completions" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5","messages":[{"role":"user","content":"Say hello."}]}' \
+  -d '{"model":"claude-opus-5-5","messages":[{"role":"user","content":"Say hello."}]}' \
   | python3 -m json.tool > "$OUT/03-chat.txt" 2>&1
 curl -fsS -N "$BASE/v1/chat/completions" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5","stream":true,"messages":[{"role":"user","content":"Say hello."}]}' \
+  -d '{"model":"claude-opus-5-5","stream":true,"messages":[{"role":"user","content":"Say hello."}]}' \
   > "$OUT/04-stream.txt" 2>&1
 curl -fsS "$BASE/mock/limits" | python3 -m json.tool > "$OUT/05-limits.txt" 2>&1
 curl -fsS "$BASE/v1/messages" \
   -H 'Content-Type: application/json' \
   -H 'x-api-key: local' \
-  -d '{"model":"gpt-5","max_tokens":64,"messages":[{"role":"user","content":"Say hello."}]}' \
+  -d '{"model":"claude-opus-5-5","max_tokens":64,"messages":[{"role":"user","content":"Say hello."}]}' \
   | python3 -m json.tool > "$OUT/06-messages.txt" 2>&1
 curl -fsS "$BASE/v1/responses" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5","input":"Say hello."}' \
+  -d '{"model":"claude-opus-5-5","input":"Say hello."}' \
   | python3 -m json.tool > "$OUT/07-responses.txt" 2>&1
 curl -fsS "$BASE/v1/models/does-not-exist" -o "$OUT/08-404-body.txt" -w '%{http_code}' \
   > "$OUT/08-404-status.txt" 2>&1 || true

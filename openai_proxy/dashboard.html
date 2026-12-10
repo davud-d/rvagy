@@ -1188,8 +1188,8 @@
   function exampleCurl() {
     if (exampleCurl.value) return Promise.resolve(exampleCurl.value);
     return api("/v1/models")
-      .then(payload => (payload && payload.data && payload.data[0] && payload.data[0].id) || "gpt-5")
-      .catch(() => "gpt-5")
+      .then(payload => (payload && payload.data && payload.data[0] && payload.data[0].id) || "claude-opus-5-5")
+      .catch(() => "claude-opus-5-5")
       .then(model => {
         const body = JSON.stringify({ model, messages: [{ role: "user", content: "hello" }] });
         exampleCurl.value = "curl -s " + location.origin + "/v1/chat/completions \\\n  -H 'content-type: application/json' \\\n  -d '" + body + "'";
