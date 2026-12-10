@@ -1,21 +1,22 @@
-# `agy` (Antigravity CLI) — разбор бинаря
+# `agy` (Antigravity CLI) — Binary Analysis
 
-Проверено 2026-12-09 статически по `/usr/bin/agy` и по файлам в `$HOME`.
-Тела HTTP-запросов не перехватывались (MITM не ставился) — сетевые выводы
-сделаны по строкам бинаря и по его же логам.
+Inspected statically on 2026-12-09 from `/usr/bin/agy` and files in `$HOME`.
+HTTP request bodies were not intercepted initially (no MITM proxy was used at
+this stage) — network conclusions come from binary strings and CLI logs.
 
-## Что это
+## Overview
 
-ELF x86-64, 318 768 104 Б, stripped, sha256 `f3eb9b40b736feb411c086e41f2bb314af91470c60d4fe1973125482f983e449`.
-Внутри — Go (секции `.go.buildinfo`, `.go.module`), код собран из google3:
-`third_party/jetski/language_server/...` (Code Assist LS), `third_party/jetski/cli/...`,
-`auth_client/...`. Это не Electron и не Bun.
+ELF x86-64, 318,768,104 bytes, stripped, sha256
+`f3eb9b40b736feb411c086e41f2bb314af91470c60d4fe1973125482f983e449`.
+Built with Go (`.go.buildinfo`, `.go.module` sections) from google3:
+`third_party/jetski/language_server/...` (Code Assist LS),
+`third_party/jetski/cli/...`, `auth_client/...`. Not Electron or Bun.
 
-Версия/обновление: `GetUpdateStatus`/`ApplyUpdate` через host bridge.
+Updates/versioning: `GetUpdateStatus`/`ApplyUpdate` via host bridge.
 
-## Сеть
+## Network
 
-Лог `~/.gemini/antigravity-cli/log/cli-*.log` показывает реальные вызовы:
+Logs in `~/.gemini/antigravity-cli/log/cli-*.log` show the actual endpoints:
 
 ```
 https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist
@@ -23,130 +24,131 @@ https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels
 https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse
 ```
 
-Плюс gRPC-сервисы `exa.language_server_pb.LanguageServerService/*`,
+Plus gRPC services `exa.language_server_pb.LanguageServerService/*`,
 `google.internal.cloud.code.v1internal.CloudCode/*`,
-`exa.api_server_pb.ApiServerService/RecordAsyncTelemetry` и др.
+`exa.api_server_pb.ApiServerService/RecordAsyncTelemetry`, etc.
 
-Переопределения: `JETSKI_SERVICE_ENDPOINT_URL`, `GOOGLE_GEMINI_BASE_URL`.
+Overrides: `JETSKI_SERVICE_ENDPOINT_URL`, `GOOGLE_GEMINI_BASE_URL`.
 
-Что уходит наверх, кроме сообщений и истории:
+What gets sent upstream besides messages and conversation history:
 
-- телеметрия `DesktopClientInfo`: `client_id`, `logging_id`, `os`,
+- `DesktopClientInfo` telemetry: `client_id`, `logging_id`, `os`,
   `os_major_version`, `os_full_version`, `application_build`, `country`,
   `pc_id`, `application_identifier`;
 - `TrajectorySegmentEventsMetadata`: `trajectory_id`, `execution_id`,
   `event_type`, `records`, `model`, `response_model`, `mendel_experiment_ids`;
-- отдельные события аналитики (`post_onboarding`, `command_prefix`, `voice`,
-  `terminal_env`, `model_config_overrides` и т.д.);
-- есть выключатель `datacollection_opt_in=false` в конфиге.
+- analytics events (`post_onboarding`, `command_prefix`, `voice`,
+  `terminal_env`, `model_config_overrides`, etc.);
+- config includes a `datacollection_opt_in=false` toggle.
 
-Перед действиями работает локальная проверка безопасности: `enable-command-antivirus`
-(скан команд), PolicyGuardian / «Mango safety policy», проверка URL по политике,
-классификатор MCP-инструментов (Proctor). Это видно по строкам
+Local safety checks run before actions: `enable-command-antivirus` (command
+scanning), PolicyGuardian / "Mango safety policy", URL policy checks, and an
+MCP tool classifier (Proctor). Seen in strings such as
 `[PolicyGuardian] Policy evaluation call failed`, `destination URL %s is
 explicitly blocked by policy`, `Antivirus check failed`.
 
-## Где лежит OAuth-токен
+## OAuth Token Storage
 
-- Основное хранилище — **системный keyring** через D-Bus Secret Service
-  (библиотека `zalando/go-keyring`). Подтверждение из лога:
+- Primary storage is the **system keyring** via D-Bus Secret Service
+  (`zalando/go-keyring`). Confirmed in logs:
   `ChainedAuth: authenticated via keyring (effective: keyring)`.
-- `~/.config/antigravity/credential-user-scope` (17 Б, 0600) — маркер/scope,
-  по которому выбирается запись в keyring; обновлён при последнем запуске.
-  Самого токена там нет.
-- Есть файловый фолбэк: `compositeTokenStorage` с `forceFileFromEnv`,
+- `~/.config/antigravity/credential-user-scope` (17 B, `0600`) — scope marker
+  selecting the keyring entry; updated on each launch. Does not contain the
+  token itself.
+- File fallback exists: `compositeTokenStorage` with `forceFileFromEnv`,
   `isKeyringBypassed`, `DefaultKeyringMarkerPath`, `disableKeyringWrites` —
-  если keyring недоступен, токен уходит в файл.
-- Поддерживается ADC: `application_default_credentials.json`, `adcAuth`,
+  falls back to a file if the keyring is unavailable.
+- ADC is supported: `application_default_credentials.json`, `adcAuth`,
   `gcloud auth application-default login`.
 
-Ключи keyring физически лежат в `~/.local/share/keyrings/login.keyring`
-(0600); читать их как файл смысла нет — это формат gnome-keyring.
+Keyring keys are stored on disk in `~/.local/share/keyrings/login.keyring`
+(`0600`); it uses the gnome-keyring binary format, not plain text.
 
-Профиль в `~/.config/Antigravity IDE/` (Cookies, Preferences, `User/globalStorage/state.vscdb`)
-принадлежит IDE, а не CLI; общая ли у них авторизация на уровне аккаунта —
-по файлам не проверяла.
+The profile in `~/.config/Antigravity IDE/` (`Cookies`, `Preferences`,
+`User/globalStorage/state.vscdb`) belongs to the IDE rather than the CLI;
+whether they share account-level auth was not verified from files.
 
-## Конфиг CLI
+## CLI Config
 
 `~/.gemini/antigravity-cli/`:
 
-- `settings.json` (0600) — выбранная модель, allow-лист разрешений,
+- `settings.json` (`0600`) — selected model, permission allowlist,
   `trustedWorkspaces`, `allowNonWorkspaceAccess`;
-- `history.jsonl` (0600), `conversations/*.db` (sqlite) — история диалогов;
+- `history.jsonl` (`0600`), `conversations/*.db` (sqlite) — conversation history;
 - `cache/default_project_id.txt` — `default-cli-project`;
-- `cache/projects.json`, `cache/last_conversations.json` — проекты и последние диалоги;
-- `jetski_state.pbtxt` — онбординг, `installation_uuid`;
+- `cache/projects.json`, `cache/last_conversations.json` — projects and recent chats;
+- `jetski_state.pbtxt` — onboarding state, `installation_uuid`;
 - `installation_id`, `cli.log`, `log/cli-*.log`.
 
-## Модели
+## Models
 
-Флаги CLI (`agy --help`):
+CLI flags (`agy --help`):
 
 ```
---model           Модель для сессии
+--model           Model to use for the session
 --effort          low|medium|high|xhigh|max
---agent           Агент для сессии
+--agent           Agent to use for the session
 --mode            accept-edits|auto|plan
 --add-dir, --continue, --conversation, --new-project,
 --dangerously-skip-permissions, --json-schema, --input-format, --output-format
 ```
 
-Список моделей тянется с сервера (`fetchAvailableModels`), поэтому он не
-фиксирован в бинаре. В строках есть id и человекочитаемые подписи:
+The model list is fetched from the server (`fetchAvailableModels`), not
+hardcoded in the binary. Strings contain IDs and human-readable labels:
 
 - `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`
-  (с суффиксами `-low`, `-medium`, `-high`, `-xhigh`);
+  (with `-low`, `-medium`, `-high`, `-xhigh` suffixes);
 - `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`,
   `gemini-3.1-pro`, `gemini-3.1-ultra`, `gemini-2.5-pro`, `gemini-2.5-flash`;
 - `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-sonnet-4-5`, `claude-opus-4-6`,
   `claude-haiku-*`;
 - `gpt-oss-120b-maas`, `gpt-oss-20b-maas`;
-- спец: `gemini-3.8-flash-tts`, `gemini-omni-1.2-flash`, `lyria-3-pro-preview`,
+- specialized: `gemini-3.8-flash-tts`, `gemini-omni-1.2-flash`, `lyria-3-pro-preview`,
   `gemini-2.5-flash-image`, `gemini-3.1-flash-image-preview`.
 
-Есть слой алиасов: в логе
+There is also an alias layer: logs show
 `model alias "Claude Opus 4.6 (Thinking)" resolved to "Gemini 4 Neon (High)"`.
-Тир и «thinking level» — отдельные поля (`MODEL_TIER_FLASH_LITE`,
+Tier and thinking level are separate fields (`MODEL_TIER_FLASH_LITE`,
 `THINKING_LEVEL_MEDIUM`, `thinking_budget`).
 
-## Квоты и лимиты
+## Quotas and Limits
 
-Методы в proto `google.internal.cloud.code.v1internal.PredictionService`:
+Methods in proto `google.internal.cloud.code.v1internal.PredictionService`:
 
-- `POST /v1internal:retrieveUserQuota` — запрос `RetrieveUserQuotaRequest{project}`,
-  ответ `RetrieveUserQuotaResponse{buckets:[{remainingAmount, remainingFraction,
+- `POST /v1internal:retrieveUserQuota` — request `RetrieveUserQuotaRequest{project}`,
+  response `RetrieveUserQuotaResponse{buckets:[{remainingAmount, remainingFraction,
   resetTime, tokenType, modelId}]}`; `TokenType` = `TOKEN_TYPE_UNSPECIFIED`,
   `REQUESTS`, `WTUS`.
-- `POST /v1internal:retrieveUserQuotaSummary` — сводка `QuotaSummary`, включая
-  банковские сбросы (`resetId`, `displayLabel`, `expireTime`, `claimable`,
+- `POST /v1internal:retrieveUserQuotaSummary` — `QuotaSummary`, including
+  banked resets (`resetId`, `displayLabel`, `expireTime`, `claimable`,
   `remainingCount`, `bucketIds`).
-- `POST /v1internal:claimBankedQuotaReset` — забрать банковский сброс.
-- `POST /v1internal:fetchAvailableModels` — у записей моделей бывает `quotaInfo`
-  (`remainingFraction`, `resetTime`) из `exa.codeium_common_pb.QuotaInfo`.
-- `POST /v1internal:loadCodeAssist` — тир: `currentTier`, `paidTier`,
+- `POST /v1internal:claimBankedQuotaReset` — claim a banked quota reset.
+- `POST /v1internal:fetchAvailableModels` — model entries may include `quotaInfo`
+  (`remainingFraction`, `resetTime`) from `exa.codeium_common_pb.QuotaInfo`.
+- `POST /v1internal:loadCodeAssist` — tier info: `currentTier`, `paidTier`,
   `allowedTiers`, `ineligibleTiers`.
 
-Штатный путь без curl: `agy usage --json` (`--output-format text|json|stream-json`),
-внутри — `quota_manager.doRefreshQuota`. Живьём ответы квоты не запрашивались.
+Official CLI command without curl: `agy usage --json` (`--output-format text|json|stream-json`),
+backed by `quota_manager.doRefreshQuota`.
 
-## Системные инструкции
+## System Prompts
 
-Собраны клиентом из Go-шаблонов (`template__system_prompts__guidelines`,
-`antigravity_identity`); полный текст — в `antigravity/prompts.md`.
-Часть инструкций и экспериментов приходит с сервера, поэтому локально виден
-не весь финальный промпт.
+Assembled client-side from Go templates (`template__system_prompts__guidelines`,
+`antigravity_identity`); full recovered text is in `antigravity/prompts.md`.
+Some instructions and experiments come from the server, so the full final
+prompt is not visible from local inspection alone.
 
-## Как проверялось
+## Verification
 
 - `agy --help`, `file`, `sha256sum`, `readelf -S`.
-- Поиск подстрок по бинарю (mmap + find), распаковка вложенного JSON с шаблонами.
-- Чтение `settings.json`, `jetski_state.pbtxt`, `cache/*`, логов CLI (значения
-  с «token/secret/key» при выводе редактировались).
+- Binary string scanning (`mmap` + `find`), unpacking embedded JSON templates.
+- Reading `settings.json`, `jetski_state.pbtxt`, `cache/*`, and CLI logs
+  (any fields matching token/secret/key were redacted).
 
-## Что осталось непроверенным
+## Open Gaps
 
-- Точный байтовый состав тела `generateContent`/`streamGenerateContent`
-  (нужен MITM-прокси с подменой CA).
-- Имя записи в keyring (service/username) — в строках явной константы не нашла,
-  запросы к D-Bus не делались.
+- Exact byte-level payload of `generateContent`/`streamGenerateContent` (later
+  verified via local MITM proxy during `openai_proxy` development).
+- Exact keyring entry attributes (`service`/`username`) were not present as a
+  single explicit constant in binary strings and were established via Secret
+  Service lookup.

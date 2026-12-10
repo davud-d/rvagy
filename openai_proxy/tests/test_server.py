@@ -1,4 +1,4 @@
-"""Проверки openai_proxy: форма ответов, usage, лимиты, стриминг, авторизация."""
+"""Tests for openai_proxy: response shape, usage, rate limits, streaming, auth."""
 
 import json
 import threading
@@ -48,9 +48,9 @@ def request(base, path, payload=None, *, method="GET", headers=None, raw=None):
         return exc.code, {key.lower(): value for key, value in exc.headers.items()}, exc.read()
 
 
-CHAT = {"model": "gpt-5", "messages": [{"role": "user", "content": "привет"}]}
+CHAT = {"model": "gpt-5", "messages": [{"role": "user", "content": "hello"}]}
 
-# Один и тот же ключ и в конфиге сервера, и в заголовке — сравнение идёт с ним.
+# Same key used in server config and request Authorization header.
 API_KEY = "sk-proxy-test-0123456789"
 
 
@@ -114,7 +114,7 @@ class ChatTest(unittest.TestCase):
             _, _, short_body = request(base, "/v1/chat/completions", CHAT, method="POST")
             long_chat = {
                 "model": "gpt-5",
-                "messages": [{"role": "user", "content": "привет " * 200}],
+                "messages": [{"role": "user", "content": "hello " * 200}],
             }
             _, _, long_body = request(base, "/v1/chat/completions", long_chat, method="POST")
         short = json.loads(short_body)["usage"]["prompt_tokens"]

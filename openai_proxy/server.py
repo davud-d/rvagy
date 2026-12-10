@@ -1,9 +1,9 @@
-"""OpenAI-совместимый сервер: локальная замена провайдеру.
+"""OpenAI-compatible server: a local drop-in provider.
 
-Отвечает на /v1/models и /v1/chat/completions так же, как настоящий API:
-usage, заголовки x-ratelimit-*, SSE-стриминг, reasoning_effort.
-По умолчанию всё считает сам (mock); с --upstream пересылает запросы
-настоящему провайдеру и запоминает его лимиты.
+Implements `/v1/models` and `/v1/chat/completions` with usage,
+`x-ratelimit-*` headers, SSE streaming, and `reasoning_effort`.
+Runs in `mock` mode by default; `--upstream` proxies to a real provider and
+records its rate limits; `--antigravity` bridges Cloud Code Assist.
 
     python3 -m openai_proxy.server --port 8787
     python3 -m openai_proxy.server --upstream https://api.openai.com \\
@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Iterator
 from urllib.parse import urlparse
 
-try:  # обычный запуск: python3 -m openai_proxy.server
+try:  # module run: python3 -m openai_proxy.server
     from .antigravity import (
         BASE_URL,
         AntigravityClient,
@@ -50,7 +50,7 @@ try:  # обычный запуск: python3 -m openai_proxy.server
         tool_calls_from_text,
         usage_from,
     )
-except ImportError:  # запуск файлом: python3 openai_proxy/server.py
+except ImportError:  # script run: python3 openai_proxy/server.py
     from antigravity import (  # type: ignore[no-redef]
         BASE_URL,
         AntigravityClient,
@@ -81,16 +81,16 @@ OPENAI_VERSION = "2020-10-01"
 SYSTEM_FINGERPRINT = "fp_mock_0001"
 MAX_BODY_BYTES = 10 * 1024 * 1024
 
-# Сколько "reasoning"-токенов показывать в usage на каждом уровне effort.
+# Reasoning tokens reported in usage for each effort level in mock mode.
 REASONING_TOKENS = {"minimal": 0, "low": 128, "medium": 512, "high": 2048}
 
 
-# --- каталог моделей -------------------------------------------------------
+# --- model catalog ----------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class ModelSpec:
-    """Модель, её контекст, допустимые уровни effort и лимиты в минуту."""
+    """Model metadata: context window, allowed effort levels, and rate limits."""
 
     id: str
     created: int
@@ -110,7 +110,7 @@ MODELS: tuple[ModelSpec, ...] = (
 MODELS_BY_ID = {spec.id: spec for spec in MODELS}
 
 
-# --- состояние и лимиты ----------------------------------------------------
+# --- state and rate limits --------------------------------------------------
 
 
 @dataclass
@@ -126,12 +126,12 @@ class Config:
     antigravity_client: Any = None
     project: str | None = None
     token_file: str | None = None
-    # Чем дополнять живой каталог моделей. None — только `fetchAvailableModels`.
+    # Extra source to merge into the live catalog. None uses `fetchAvailableModels` only.
     cli_models: Any = None
 
 
 class Window:
-    """Скользящее окно в минуту: лимит запросов или токенов."""
+    """Sliding 1-minute window for request or token rate limits."""
 
     def __init__(self, limit: int, window: float = WINDOW_SECONDS) -> None:
         self.limit = limit
@@ -165,7 +165,7 @@ class Window:
 
 
 class State:
-    """Общее состояние сервера: окна лимитов и последние лимиты upstream."""
+    """Shared server state: rate-limit windows and latest upstream headers."""
 
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -184,7 +184,7 @@ class State:
         return pair
 
     def admit(self, spec: ModelSpec, prompt_tokens: int) -> tuple[bool, str]:
-        """Проверить лимиты до ответа: сначала запрос, потом промпт-токены."""
+        """Check rate limits before replying: requests first, then prompt tokens."""
         with self.lock:
             requests_window, tokens_window = self._windows_locked(spec)
             if not requests_window.try_take(1):
@@ -212,11 +212,11 @@ class State:
             }
 
 
-# --- токены и текст --------------------------------------------------------
+# --- tokens and text --------------------------------------------------------
 
 
 def estimate_tokens(text: str) -> int:
-    """Грубая оценка без токенизатора: примерно 4 символа на токен."""
+    """Rough token estimate without a tokenizer: ~4 characters per token."""
     if not text:
         return 0
     return max(1, math.ceil(len(text) / 4))
@@ -272,18 +272,17 @@ def fmt_duration(seconds: float) -> str:
 
 
 class AntigravityBackend:
-    """Переводит OpenAI-запросы в v1internal и обратно."""
+    """Translates OpenAI requests into v1internal and back."""
 
     MODEL_TTL_SECONDS = 300.0
-    # `agy usage` — это отдельный запуск CLI и сетевой запрос, поэтому квоту
-    # подержим недолго общей: чаще минуты смотреть её смысла нет.
+    # `agy usage` spawns the CLI and makes a network request, so cache it briefly.
     LIMITS_TTL_SECONDS = 60.0
 
     def __init__(self, client: AntigravityClient, cli_models: Any = None) -> None:
         self.client = client
-        # Серверный каталог не содержит моделей, которые аккаунту выключили,
-        # а CLI их всё равно предлагает (`gemini-4-neon-*` и т.п.), поэтому
-        # /v1/models склеивает оба списка. None — CLI не трогаем.
+        # Server catalog omits model families disabled for the account while the
+        # CLI still lists them (`gemini-4-neon-*`, etc.), so `/v1/models` merges
+        # both lists. None skips the CLI call.
         self._cli_models = cli_models
         self._lock = threading.Lock()
         self._models: list[ModelInfo] = []
@@ -300,7 +299,7 @@ class AntigravityBackend:
                 live = self.client.models()
             except AntigravityError:
                 if not self._models:
-                    raise  # первый запрос не удался — честной ошибки достаточно
+                    raise  # first fetch failed — surface the error directly
                 return self._models
             extra = self._cli_models() if self._cli_models is not None else []
             self._models = merge_models(live, extra)
@@ -308,7 +307,7 @@ class AntigravityBackend:
             return self._models
 
     def limits(self) -> dict:
-        """Квота аккаунта: группы моделей, в каждой окна 5h и weekly."""
+        """Account quota: model groups, each with 5h and weekly windows."""
         with self._lock:
             fresh = (
                 self._limits is not None
@@ -322,11 +321,11 @@ class AntigravityBackend:
             return fetched
 
     def listing(self) -> list[ModelInfo]:
-        """Каталог для /v1/models: без уровней, их задаёт reasoning_effort."""
+        """Catalog for /v1/models: base IDs without effort suffixes."""
         return collapse_models(self.models())
 
     def resolve(self, body: dict) -> str:
-        """id модели с уровнем мышления из `reasoning_effort`."""
+        """Resolve model ID with thinking level from `reasoning_effort`."""
         model = require_model(body)
         known = [item.id for item in self.models()]
         resolved = resolve_model_id(model, body.get("reasoning_effort"), known)
@@ -374,8 +373,8 @@ class AntigravityBackend:
         finish = "stop"
         usage: dict | None = None
         calls_seen = False
-        # С tools текст придерживается до конца потока: иначе текстовый вызов
-        # нельзя перевести в нативный, не отдав клиенту уже отправленный JSON.
+        # Hold text until stream end when tools are declared so a text-formatted
+        # tool call can still be converted into native tool_calls.
         buffering = bool(requested_tool_names(body))
         buffer: list[str] = []
 
@@ -421,7 +420,7 @@ class AntigravityBackend:
 
 
 def require_model(body: dict) -> str:
-    """Проверки OpenAI-запроса, которые мост не умеет обойти молча."""
+    """Validate OpenAI request fields the bridge cannot silently adapt."""
     model = body.get("model")
     if not isinstance(model, str) or not model:
         raise AntigravityError(
@@ -430,7 +429,7 @@ def require_model(body: dict) -> str:
             code="missing_required_parameter",
         )
     if (body.get("n") or 1) != 1:
-        raise AntigravityError("'n' other than 1 не поддержан", status=400, code="unsupported_value")
+        raise AntigravityError("'n' other than 1 is not supported", status=400, code="unsupported_value")
     tools = body.get("tools")
     if tools is not None:
         if not isinstance(tools, list):
@@ -438,13 +437,13 @@ def require_model(body: dict) -> str:
         for tool in tools:
             if not isinstance(tool, dict) or tool.get("type") != "function":
                 raise AntigravityError(
-                    "переводятся только tools типа 'function'", status=400, code="unsupported_value"
+                    "only 'function' tools are supported", status=400, code="unsupported_value"
                 )
             function = tool.get("function")
             name = function.get("name") if isinstance(function, dict) else None
             if not isinstance(name, str) or not name:
                 raise AntigravityError(
-                    "у каждого tool должно быть function.name", status=400, code="invalid_value"
+                    "each tool must have a function.name", status=400, code="invalid_value"
                 )
     return model
 
@@ -453,7 +452,7 @@ TOOL_CALL_BUFFER_CHARS = 2000
 
 
 def fallback_tool_calls(body: dict, text: str) -> tuple[list[dict], str]:
-    """Если модель написала вызов текстом — переводим его в нативные tool_calls."""
+    """Convert text-formatted tool calls into native tool_calls when possible."""
     if not text:
         return [], text
     names = requested_tool_names(body)
@@ -489,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write("%s %s\n" % (self.address_string(), format % args))
 
-    # -- ответы --
+    # -- responses --
 
     def _send_json(self, status: int, payload: dict, headers: dict[str, str] | None = None) -> None:
         data = json.dumps(payload, ensure_ascii=False).encode()
@@ -521,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"%X\r\n" % len(data) + data + b"\r\n")
         self.wfile.flush()
 
-    # -- служебное --
+    # -- helpers --
 
     def _authorized(self) -> bool:
         if self.state.config.upstream:
@@ -598,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
             headers=headers,
         )
 
-    # -- маршруты --
+    # -- routes --
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
@@ -704,8 +703,8 @@ class Handler(BaseHTTPRequestHandler):
             models = backend.listing()
         except AntigravityError as exc:
             return self._error(exc.status or 502, str(exc), code=exc.code or "upstream_error")
-        # id с уровнем (`gemini-4-hydrogen-high`) тоже отвечает: в каталоге
-        # модель одна, уровень выбирается через reasoning_effort.
+        # Suffixed IDs (`gemini-4-hydrogen-high`) also resolve: the catalog
+        # exposes one entry per model and effort is picked via reasoning_effort.
         wanted = base_model_id(model_id)
         for model in models:
             if model.id == wanted:
@@ -1054,7 +1053,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    # -- прокси в настоящий upstream --
+    # -- upstream proxy --
 
     def _proxy(self, body: bytes | None) -> None:
         config = self.state.config
@@ -1164,37 +1163,37 @@ def make_server(host: str, port: int, config: Config) -> ThreadingHTTPServer:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="openai_proxy", description="Локальный OpenAI-совместимый сервер."
+        prog="openai_proxy", description="Local OpenAI-compatible proxy and Antigravity bridge."
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--api-key", default=None, help="требовать этот ключ в Authorization: Bearer")
+    parser.add_argument("--api-key", default=None, help="require this key in Authorization: Bearer")
     parser.add_argument(
         "--upstream",
         default=None,
-        help="базовый URL настоящего провайдера, например https://api.openai.com",
+        help="base URL of a real OpenAI-compatible provider, e.g. https://api.openai.com",
     )
     parser.add_argument(
-        "--upstream-key", default=None, help="ключ для upstream (по умолчанию $OPENAI_API_KEY)"
+        "--upstream-key", default=None, help="upstream API key (defaults to $OPENAI_API_KEY)"
     )
-    parser.add_argument("--rpm-scale", type=float, default=1.0, help="множитель лимита запросов в минуту")
-    parser.add_argument("--tpm-scale", type=float, default=1.0, help="множитель лимита токенов в минуту")
-    parser.add_argument("--chunk-delay", type=float, default=0.0, help="пауза между чанками SSE, сек")
+    parser.add_argument("--rpm-scale", type=float, default=1.0, help="RPM limit multiplier")
+    parser.add_argument("--tpm-scale", type=float, default=1.0, help="TPM limit multiplier")
+    parser.add_argument("--chunk-delay", type=float, default=0.0, help="delay between SSE chunks, sec")
     parser.add_argument(
         "--antigravity",
         action="store_true",
-        help="ходить в Antigravity (Cloud Code Assist); токен берётся из keyring",
+        help="enable Antigravity mode (Cloud Code Assist) using token from keyring",
     )
     parser.add_argument(
         "--antigravity-base",
         default=None,
-        help=f"базовый URL Cloud Code Assist (по умолчанию {BASE_URL})",
+        help=f"Cloud Code Assist base URL (default {BASE_URL})",
     )
-    parser.add_argument("--project", default=None, help="GCP-проект; по умолчанию из loadCodeAssist")
+    parser.add_argument("--project", default=None, help="GCP project ID (resolved via loadCodeAssist by default)")
     parser.add_argument(
         "--token-file",
         default=None,
-        help="взять OAuth-токен из JSON-файла вместо keyring",
+        help="load OAuth token JSON from file instead of keyring",
     )
     args = parser.parse_args(argv)
 
@@ -1209,7 +1208,7 @@ def main(argv: list[str] | None = None) -> int:
         antigravity_base=args.antigravity_base,
         project=args.project,
         token_file=args.token_file,
-        # В живом режиме /v1/models дополняется списком самого CLI.
+        # In live mode, `/v1/models` is merged with the CLI's own model list.
         cli_models=load_cli_models if args.antigravity else None,
     )
     server = make_server(args.host, args.port, config)
@@ -1224,7 +1223,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("openai-proxy: остановлен", file=sys.stderr)
+        print("openai-proxy: stopped", file=sys.stderr)
     finally:
         server.server_close()
     return 0

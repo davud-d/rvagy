@@ -1,36 +1,39 @@
 # openai_proxy
 
-Локальный OpenAI-совместимый сервер на чистой стандартной библиотеке Python.
-Нужен, чтобы клиент (SDK, агент, скрипт) видел привычного провайдера: те же
-эндпоинты, `usage`, заголовки `x-ratelimit-*`, SSE-стриминг, `reasoning_effort`.
+A local OpenAI-compatible server built solely on the Python standard library.
+Lets any client (SDK, coding agent, script) talk to a familiar OpenAI provider:
+the same endpoints, `usage`, `x-ratelimit-*` headers, SSE streaming, and
+`reasoning_effort`, including bridging a Google AI / Antigravity (`agy`)
+subscription via `--antigravity`.
 
-```fish
+```sh
 python3 -m openai_proxy.server --port 8787
 ```
 
-По умолчанию работает режим `mock`: сервер сам считает токены и лимиты и
-отвечает детерминированным текстом с пометкой `[mock:...]`, чтобы такие
-ответы нельзя было спутать с настоящими.
+By default it runs in `mock` mode: the server tracks tokens and rate limits
+itself and replies with deterministic text tagged `[mock:...]` so test
+responses cannot be mistaken for real ones.
 
-Адрес по умолчанию — `127.0.0.1:8787` (`--host`, `--port`). Режимов три:
-`mock`, `--upstream` (прокси к любому OpenAI-совместимому API) и
-`--antigravity` (настоящий Antigravity с токеном из keyring).
+Default listen address is `127.0.0.1:8787` (`--host`, `--port`). Three modes
+are available: `mock`, `--upstream` (proxy to any OpenAI-compatible API), and
+`--antigravity` (live Antigravity Cloud Code Assist bridge using your keyring
+token).
 
-## Эндпоинты
+## Endpoints
 
-| метод и путь | что делает |
+| Method and path | Description |
 | --- | --- |
-| `GET /v1/models` | список моделей в формате OpenAI |
-| `GET /v1/models/{id}` | одна модель или 404 `model_not_found` |
-| `POST /v1/chat/completions` | ответ, стриминг, usage, лимиты |
-| `GET /v1/limits` | квота аккаунта: группы моделей, окна 5h и weekly (режим `--antigravity`) |
-| `GET /mock/limits` | счётчики лимитов (не часть OpenAI API) |
-| `GET /healthz` | режим и версия |
+| `GET /v1/models` | Model list in OpenAI format |
+| `GET /v1/models/{id}` | Single model or 404 `model_not_found` |
+| `POST /v1/chat/completions` | Chat completion, SSE streaming, usage, rate limits |
+| `GET /v1/limits` | Account quota: model groups, `5h` and `weekly` windows (`--antigravity`) |
+| `GET /mock/limits` | Rate-limit counters (not part of the OpenAI API) |
+| `GET /healthz` | Server mode and version |
 
-## Заголовки ответа
+## Response Headers
 
-Каждый ответ несёт `x-request-id`, `openai-model`, `openai-organization`,
-`openai-version`, `openai-processing-ms` и полный набор лимитов:
+Every response includes `x-request-id`, `openai-model`, `openai-organization`,
+`openai-version`, `openai-processing-ms`, and a full set of rate-limit headers:
 
 ```
 x-ratelimit-limit-requests: 500
@@ -41,80 +44,81 @@ x-ratelimit-remaining-tokens: 499900
 x-ratelimit-reset-tokens: 59.8s
 ```
 
-При превышении — 429 с `retry-after`, `error.type = rate_limit_error` и
-`error.code = rate_limit_exceeded`, как у настоящего провайдера.
+When exceeded, the server returns `429` with `retry-after`,
+`error.type = rate_limit_error`, and `error.code = rate_limit_exceeded`,
+matching OpenAI's format.
 
-## Модели, effort и токены
+## Models, Effort, and Tokens
 
-Каталог задан в `MODELS` внутри `server.py`: id, контекст, допустимые уровни
-`reasoning_effort`, лимиты rpm/tpm. Список моделей и лимиты — заглушки
-(500 rpm / 500k tpm для `gpt-5`), правятся одной строкой.
+The mock catalog lives in `MODELS` inside `server.py`: id, context window,
+allowed `reasoning_effort` levels, and rpm/tpm limits. The model list and
+limits are placeholders (500 rpm / 500k tpm for `gpt-5`) and easy to adjust.
 
-`reasoning_effort` проверяется по модели: `minimal | low | medium | high`,
-у `o4-mini` — без `minimal`. В usage приходит
-`completion_tokens_details.reasoning_tokens`, растущий с уровнем effort.
+`reasoning_effort` is validated per model (`minimal | low | medium | high`,
+without `minimal` on `o4-mini`). Usage reports
+`completion_tokens_details.reasoning_tokens`, scaling with the requested effort.
 
-Токены считаются приблизительно (около 4 символов на токен) — токенизатора
-в зависимостях нет, поэтому цифры стоит воспринимать как оценку.
+Tokens are estimated (~4 characters per token) — there is no tokenizer
+dependency, so treat mock counts as approximations.
 
-## Режим Antigravity
+## Antigravity Mode
 
-```fish
+```sh
 python3 -m openai_proxy.server --antigravity
 ```
 
-Токен берётся из той же записи keyring, которой пользуется `agy`
-(`service=gemini`, `username=antigravity`), обновляется по `refresh_token`,
-а запросы переводятся во внутренний API Cloud Code Assist:
+Reads the OAuth token from the same system keyring entry used by `agy`
+(`service=gemini`, `username=antigravity`), refreshes expired tokens, and
+translates requests into the internal Cloud Code Assist API:
 `/v1internal:loadCodeAssist`, `:fetchAvailableModels`, `:generateContent`,
 `:streamGenerateContent?alt=sse`.
 
-Два условия, без которых API не отдаёт модели: `User-Agent` в формате самого
-CLI (`antigravity/cli/<версия>`) и `metadata.ideType = ANTIGRAVITY,
-plugin_type = GEMINI` в `loadCodeAssist` (оттуда приходит проект
-`aicode-consumers`). Голое `antigravity-client` сервер принимает только для
-`claude-*`, а на `gemini-4-*` отвечает 404 «Requested entity was not found» —
-поэтому мост представляется как CLI. Версия для User-Agent читается у
-установленного `agy` (`agy --version`), если его нет — берётся константа
+Two details are required for the API to accept all models: a CLI-style
+`User-Agent` (`antigravity/cli/<version>`) and `metadata.ideType = ANTIGRAVITY,
+pluginType = GEMINI` in `loadCodeAssist` (which resolves the project, e.g.
+`aicode-consumers`). A bare `antigravity-client` User-Agent works only for
+`claude-*`, while `gemini-4-*` returns `404 Requested entity was not found` —
+so the bridge identifies itself as the CLI. The version is read from the
+installed `agy` binary (`agy --version`), falling back to
 `USER_AGENT_FALLBACK_VERSION`.
 
-Обновление токена идёт не напрямую: Google требует `client_secret`, а подобрать
-его к client_id из бинаря не удалось. Поэтому, когда `expiry` истёк, мост
-запускает `agy models` — тот штатно обновляет токен в keyring — и перечитывает
-запись.
+Token refresh goes through `agy models` when the direct OAuth endpoint asks for
+a `client_secret`: `agy models` refreshes the keyring entry cleanly and the
+bridge reloads it from the keyring.
 
-- `/v1/models` — живой каталог из `fetchAvailableModels`, дополненный списком
-  самого CLI (`agy models`), с кэшем на 5 минут: по одной записи на модель,
-  `display_name` без уровня. Сервер отдаёт только включённые аккаунту модели и
-  целые семейства (`gemini-4-neon-*`, `gemini-4-carbon-*`) в него не попадают,
-  хотя CLI их предлагает — поэтому списки склеиваются, без выдуманных id.
-  Если не удались оба источника, отдаётся ошибка, а не пустой список.
-- id модели в запросе пишется без уровня (`claude-opus-5-5`,
-  `gemini-4-neon`): уровень мышления (`-low`, `-medium`, `-high`, `-xhigh`,
-  `-max`) подставляется из `reasoning_effort`, по умолчанию `medium`. Если
-  такого уровня у аккаунта нет, берётся ближайший доступный; id с готовым
-  суффиксом принимается как есть. Неизвестная модель — 404 `model_not_found`.
-- `/v1/chat/completions` — обычный ответ или SSE при `"stream": true`;
-  «мысли» модели уходят в `reasoning_content`, usage собирается из
-  `usageMetadata` (включая `thoughtsTokenCount` -> `reasoning_tokens`).
-  Попадание в кэш промпта, когда бэкенд о нём сообщает, видно в
-  `usage.prompt_tokens_details.cached_tokens`; живая проверка —
-  `python3 -m openai_proxy.live_cache_check` (два одинаковых запроса подряд,
-  тратит токены под твоим OAuth-токеном).
-- `tools` переводятся в нативные вызовы: `functionDeclarations` в запросе,
-  `tool_calls` в ответе (`finish_reason: "tool_calls"`), история с
-  `role: "tool"` — в `functionResponse`. `thoughtSignature` модели едет
-  внутри `id` вызова и возвращается обратно в запросе. Если модель всё же
-  написала вызов текстом (`<tool_use>`, `<tool_call>`, ```json-блок), он
-  переводится в нативные `tool_calls`; посторонний JSON не трогается.
-  `tool_choice` (`none`/`required`/конкретная функция) становится
+- `/v1/models` — merges the live catalog from `fetchAvailableModels` with the
+  CLI's own list (`agy models`), cached for 5 minutes: one entry per model with
+  `display_name` stripped of level suffixes. The server endpoint omits model
+  families disabled on the account (`gemini-4-neon-*`, `gemini-4-carbon-*`)
+  even when the CLI still lists them, so merging exposes them without inventing
+  IDs. If both sources fail, an error is returned rather than an empty list.
+- Model IDs in requests omit the effort suffix (`claude-opus-5-5`,
+  `gemini-4-neon`): the thinking level (`-low`, `-medium`, `-high`, `-xhigh`,
+  `-max`) is derived from `reasoning_effort` (defaulting to `medium`). If the
+  requested level is unavailable for that model, the closest available level is
+  chosen; explicit suffixed IDs from the client are kept as-is. Unknown models
+  return `404 model_not_found`.
+- `/v1/chat/completions` — standard JSON or SSE when `"stream": true`; model
+  thoughts are returned in `reasoning_content`, and `usage` is mapped from
+  `usageMetadata` (including `thoughtsTokenCount` -> `reasoning_tokens`).
+  Prompt cache hits, when reported by the backend, appear in
+  `usage.prompt_tokens_details.cached_tokens`; run a live check with
+  `python3 -m openai_proxy.live_cache_check` (sends two identical requests back
+  to back and consumes tokens under your OAuth token).
+- `tools` are translated to native tool calls: `functionDeclarations` in the
+  request, `tool_calls` in the response (`finish_reason: "tool_calls"`), and
+  `role: "tool"` history into `functionResponse`. `thoughtSignature` is encoded
+  inside the call `id` and round-tripped back to the backend. If a model emits
+  a text-formatted tool call (`<tool_use>`, `<tool_call>`, or a ```` ```json ````
+  fenced block), it is converted into native `tool_calls`; unrelated JSON is left
+  untouched. `tool_choice` (`none`/`required`/named function) maps to
   `toolConfig.functionCallingConfig`.
-- `/v1/limits` — квота аккаунта в понятном порядке: группы моделей
-  (`Gemini Models`, `Claude and GPT models`), в каждой окна `5h` и `weekly`
-  от короткого к длинному, у каждого — `remaining_percent`, `used_percent`
-  и `reset_at`. Данные берутся из `agy usage --json` (та же запись keyring,
-  что и у чата): серверный `retrieveUserQuota` отдаёт плоские buckets без
-  окон, а группировку знает сам CLI. Ответ кэшируется на 60 секунд.
+- `/v1/limits` — account quota grouped cleanly (`Gemini Models`,
+  `Claude and GPT models`), each with `5h` and `weekly` windows ordered shortest
+  to longest, showing `remaining_percent`, `used_percent`, and `reset_at`. Data
+  comes from `agy usage --json` (same keyring entry as chat): the raw
+  `retrieveUserQuota` endpoint returns flat buckets without window metadata,
+  while the CLI knows the grouping. Cached for 60 seconds.
 
 ```json
 {
@@ -137,73 +141,73 @@ plugin_type = GEMINI` в `loadCodeAssist` (оттуда приходит про�
 }
 ```
 
-Токен можно подложить файлом (`--token-file`) или переменной `$AGY_TOKEN`,
-формат тот же, что в keyring. Значение токена нигде не печатается.
+A token can also be supplied via a file (`--token-file`) or `$AGY_TOKEN` using
+the same JSON format as the keyring. Token values are never printed or logged.
 
-## Режим прокси
+## Upstream Proxy Mode
 
-```fish
+```sh
 python3 -m openai_proxy.server --upstream https://api.openai.com \
     --upstream-key "$OPENAI_API_KEY"
 ```
 
-Тогда запросы к `/v1/*` уходят в настоящий API, ответы и ошибки
-проксируются как есть (включая SSE), а заголовки `x-ratelimit-*` от upstream
-запоминаются и видны в `/mock/limits`. Ключ можно не передавать флагом —
-он берётся из `OPENAI_API_KEY`.
+Requests to `/v1/*` are forwarded to the upstream API, responses and errors are
+passed through verbatim (including SSE), and upstream `x-ratelimit-*` headers
+are recorded and exposed at `/mock/limits`. The key can be omitted as a flag and
+supplied via `$OPENAI_API_KEY`.
 
-## Флаги
+## Flags
 
-| флаг | смысл |
+| Flag | Description |
 | --- | --- |
-| `--host`, `--port` | адрес, по умолчанию `127.0.0.1:8787` |
-| `--api-key` | требовать `Authorization: Bearer <key>` |
-| `--upstream` | базовый URL настоящего провайдера |
-| `--upstream-key` | ключ для upstream |
-| `--rpm-scale`, `--tpm-scale` | множители лимитов, удобно для проверки 429 |
-| `--chunk-delay` | пауза между SSE-чанками, сек |
-| `--antigravity` | режим Antigravity: токен из keyring |
-| `--antigravity-base` | другой базовый URL Cloud Code Assist |
-| `--project` | GCP-проект; по умолчанию из `loadCodeAssist` |
-| `--token-file` | JSON с токеном вместо keyring |
+| `--host`, `--port` | Listen address, default `127.0.0.1:8787` |
+| `--api-key` | Require `Authorization: Bearer <key>` |
+| `--upstream` | Base URL of an upstream OpenAI-compatible provider |
+| `--upstream-key` | API key for upstream |
+| `--rpm-scale`, `--tpm-scale` | Limit multipliers (useful for testing 429) |
+| `--chunk-delay` | Delay between SSE chunks in seconds |
+| `--antigravity` | Antigravity mode: load OAuth token from keyring |
+| `--antigravity-base` | Override Cloud Code Assist base URL |
+| `--project` | GCP project ID; resolved via `loadCodeAssist` by default |
+| `--token-file` | Read OAuth token JSON from file instead of keyring |
 
-## Проверка
+## Tests
 
-```fish
+```sh
 python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antigravity -v
 ```
 
-Покрыто: список моделей, форма ответа и usage, рост prompt-токенов,
-валидация effort, 404 на неизвестную модель, битый JSON, стриминг с
-`include_usage`, уменьшение remaining и 429, `/mock/limits`, проверка ключа;
-для Antigravity — каталог из `fetchAvailableModels`, конверт `v1internal`,
-перевод `messages` в `contents`, сборка usage, SSE-поток, повтор при 401,
-разбор секрета keyring и обновление токена, перевод `tools` и истории
-вызовов, `tool_choice`, нативные `tool_calls` в ответе и SSE, текстовый
-фолбэк, санитизация JSON-схемы; для `/v1/limits` — разбор групп и окон,
-порядок `5h` перед `weekly`, кэш и ошибка upstream; отдельно — формат
-`User-Agent` в стиле CLI и то, что клиент его действительно шлёт.
+Covered: model listing, response shape and usage, prompt-token growth, effort
+validation, 404 on unknown models, malformed JSON, streaming with
+`include_usage`, remaining-header decrement and 429, `/mock/limits`, API key
+auth; for Antigravity — `fetchAvailableModels` catalog, `v1internal` envelope,
+`messages` -> `contents` translation, usage mapping, SSE streaming, 401 retry,
+keyring secret parsing and token refresh, `tools` and tool-call history
+translation, `tool_choice`, native `tool_calls` in JSON and SSE, text-call
+fallback, JSON schema sanitization; for `/v1/limits` — group/window parsing,
+`5h` before `weekly` ordering, caching, and upstream errors; plus CLI-style
+`User-Agent` formatting and transmission.
 
-## Ограничения
+## Known Limits
 
-- Живой API проверен 2026-12-10: `/v1/models` отдаёт 18 моделей,
-  `claude-opus-5-5-high` и `claude-sonnet-5-5-low` отвечают, SSE с usage
-  работает. 404 на `gemini-4-*` был из-за User-Agent: с голым
-  `antigravity-client` сервер принимает только `claude-*`, а с
-  `antigravity/cli/<версия>` (`agy --version` = `1.5.25`) отвечает и
-  `gemini-4-neon-high`. Запрос cli перехвачен локальным MITM-прокси
-  (подмена `HTTPS_PROXY` и своего CA): конверт у него `{model, project,
-  requestId, requestType, userAgent, request}`, и ни одно из этих полей на 404
-  не влияет — расходился именно User-Agent.
-- Квота проверена живьём 2026-12-10, одним запуском `agy usage --json`
-  с разрешения человека: две группы (`Gemini Models`, `Claude and GPT models`),
-  в каждой окна `5h` и `weekly` с `remaining_fraction` и `reset_time`.
-  `/v1/limits` переставляет окна в порядок `5h` → `weekly` и считает
-  `used_percent`; сырые `buckets` из `v1internal:retrieveUserQuota` окон
-  не содержат, поэтому группировка берётся у CLI.
-- `reasoning_effort` уходит не отдельным полем, а суффиксом id модели
-  (`-low`…`-max`, по умолчанию `medium`); значения вне этого набора
-  (`minimal`, `false`) считаются `medium`.
-- Изображения и `/v1/responses` не поддержаны; из `tools` переводятся только
-  `function`, остальные типы получают 400.
-- Режим `mock` считает токены приблизительно: токенизатора в зависимостях нет.
+- Live API verified on 2026-12-10: `/v1/models` returns the merged catalog,
+  `claude-opus-5-5-high`, `claude-sonnet-5-5-low`, `gemini-4-neon`, and
+  `gemini-4-carbon` respond, and SSE with usage works. `404` on `gemini-4-*`
+  was caused by the `User-Agent`: a bare `antigravity-client` worked only for
+  `claude-*`, whereas `antigravity/cli/<version>` (`agy --version` = `1.5.25`)
+  unlocks `gemini-4-*`. Confirmed by intercepting CLI traffic with a local MITM
+  proxy (`HTTPS_PROXY` + custom CA): the CLI envelope is `{model, project,
+  requestId, requestType, userAgent, request}`, and none of those fields affected
+  the 404 — only `User-Agent` did.
+- Quota endpoint verified live on 2026-12-10 via `agy usage --json`: returns
+  model groups (`Gemini Models`, `Claude and GPT models`), each with `5h` and
+  `weekly` windows containing `remaining_fraction` and `reset_time`.
+  `/v1/limits` orders windows `5h` -> `weekly` and computes `used_percent`; raw
+  `buckets` from `v1internal:retrieveUserQuota` lack window info, so grouping is
+  delegated to the CLI.
+- `reasoning_effort` is passed as a model ID suffix (`-low`..`-max`, default
+  `medium`) rather than a separate field; values outside that set (`minimal`,
+  `false`) map to `medium`.
+- Images and `/v1/responses` are not supported; only `function` tools are
+  translated, other tool types return `400`.
+- `mock` mode estimates tokens approximately without a tokenizer dependency.

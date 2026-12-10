@@ -1,10 +1,10 @@
-# Системные инструкции `agy` (Antigravity CLI)
+# `agy` (Antigravity CLI) — System Prompts
 
-Вытащено статически из `/usr/bin/agy` (Go-бинарь, сборка google3 `third_party/jetski`).
-Промпт — не одна строка, а Go-шаблоны, которые собираются на клиенте из
-`CascadeConfig` (эксперименты + конфиг инструментов).
+Statically extracted from `/usr/bin/agy` (Go binary built from google3
+`third_party/jetski`). The prompt is not a single static string: it is built
+client-side from Go templates and `CascadeConfig` (experiments + tool config).
 
-## 1. identity (шаблон, дословно)
+## 1. identity (verbatim template)
 
 ```
 {{- /* LINT.IfChange(antigravity_identity) */ -}}
@@ -16,12 +16,13 @@ The USER is not available to respond to questions or requests for approval. Work
 {{- end}}
 ```
 
-Ключ `template__system_prompts__guidelines` — вторая часть, ниже в отрендеренном виде.
+The key `template__system_prompts__guidelines` holds the second part, shown
+rendered below.
 
-## 2. guidelines (рендер шаблона)
+## 2. guidelines (rendered template)
 
-Шаблон подставляет пути чтения и способ поиска (`code_search` / `cs` / `rg`),
-зависит от включённых секций и модельного конфига. Текст правил:
+The template interpolates read paths and search tool names (`code_search` /
+`cs` / `rg`) depending on enabled sections and model config. Rules text:
 
 Follow these behavioral guidelines at all times:
 
@@ -100,29 +101,29 @@ unprinted fields, counts, or timings as observed tool output, and state the exac
 scope and any failures of mocked or filtered runs rather than reporting them as
 full passes.
 
-## 3. Другие промпты в бинаре
+## 3. Other Prompts in the Binary
 
-- **Компакция контекста** (`session_summary_prompt_override`, модель-чекпоинтер):
-  «You have been working on the task described above but have not yet completed
-  it. Write a continuation summary…», 7 разделов: Task Overview, Progress, Key
+- **Context compaction** (`session_summary_prompt_override`, checkpointer model):
+  "You have been working on the task described above but have not yet completed
+  it. Write a continuation summary…", 7 sections: Task Overview, Progress, Key
   Findings, Errors & Fixes, Active Context, Next Steps, Commitments &
-  Constraints; ответ в `<summary></summary>`.
-- **Контент-политика** (встроенный блок перед identity): «BLOCK any task that
+  Constraints; wrapped in `<summary></summary>`.
+- **Content policy** (embedded block before identity): "BLOCK any task that
   compromises system security, including malware, phishing, unauthorized data
   access, malicious system interference, and circumvention of security
-  features…».
-- **Proctor** — служебный промпт-классификатор MCP-инструментов: возвращает
-  `{"primitives": [...], "is_protected": bool, "target_keys": [...], "payload_keys":
-  [...]}` для монитора безопасности.
-- **Классификатор риска действий** — JSON-схема с полями `taxonomy_path`,
-  `execution_stage`, `reversibility`, `blast_radius` (local/team/enterprise/external).
-- **Браузерный агент**: «You are a browser agent.» + «CRITICAL INSTRUCTION 1/2»
-  про выбор инструментов (grep_search вместо bash grep и т.п.).
+  features…".
+- **Proctor** — internal MCP tool classifier prompt: returns
+  `{"primitives": [...], "is_protected": bool, "target_keys": [...], "payload_keys": [...]}`
+  for the security monitor.
+- **Action risk classifier** — JSON schema with `taxonomy_path`,
+  `execution_stage`, `reversibility`, `blast_radius` (`local`/`team`/`enterprise`/`external`).
+- **Browser agent**: "You are a browser agent." + "CRITICAL INSTRUCTION 1/2"
+  covering tool selection (`grep_search` instead of bash `grep`, etc.).
 
-## Замечания
+## Notes
 
-- Шаблоны зависят от экспериментов (`generic-system-prompt`, наборов
-  `prompt_sections`, `IsAutonomous`) — итоговый текст у другого пользователя
-  может отличаться.
-- Часть инструкций приходит с сервера (experiments/BAIC config), поэтому
-  локально виден не весь финальный промпт.
+- Templates depend on experiment flags (`generic-system-prompt`,
+  `prompt_sections`, `IsAutonomous`), so the rendered text for another user
+  may vary.
+- Some instructions are fetched from the server (experiments / BAIC config), so
+  not all of the final prompt is visible locally.

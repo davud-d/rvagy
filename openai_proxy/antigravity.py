@@ -1,18 +1,18 @@
-"""Мост к Antigravity (Cloud Code Assist API).
+"""Antigravity bridge (Cloud Code Assist API).
 
-Токен берётся из той же записи keyring, которой пользуется `agy`
-(`service=gemini`, `username=antigravity`), поэтому отдельный логин не нужен.
-Значение токена нигде не печатается и не пишется на диск.
+Reads the OAuth token from the same keyring entry used by `agy`
+(`service=gemini`, `username=antigravity`), so no separate login is needed.
+Token values are never printed or written to disk.
 
-Протокол — внутренний `v1internal`:
+Internal `v1internal` protocol:
 
-    POST /v1internal:loadCodeAssist          -> проект и тир
-    POST /v1internal:fetchAvailableModels    -> каталог моделей
-    POST /v1internal:generateContent         -> ответ целиком
-    POST /v1internal:streamGenerateContent?alt=sse -> поток SSE
+    POST /v1internal:loadCodeAssist               -> project and tier
+    POST /v1internal:fetchAvailableModels         -> model catalog
+    POST /v1internal:generateContent              -> full response
+    POST /v1internal:streamGenerateContent?alt=sse -> SSE stream
 
-Запрос оборачивается в {"model": ..., "project": ..., "request": {...}},
-где `request` — обычный GenerateContentRequest.
+Requests are wrapped in {"model": ..., "project": ..., "request": {...}},
+where `request` is a standard GenerateContentRequest.
 """
 
 from __future__ import annotations
@@ -35,17 +35,17 @@ from typing import Any, Callable, Iterator, Sequence
 BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
 OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
-# Сервер различает клиентов по User-Agent. Голое `antigravity-client` он
-# принимает только для `claude-*`, а на `gemini-4-*` отвечает 404 «Requested
-# entity was not found»; User-Agent самого CLI (`antigravity/cli/<версия>`)
-# проходит для всех моделей. Версию берём у установленного `agy` — на
-# неподдерживаемую версию сервер отвечает отказом, — иначе из константы.
+# The server differentiates clients by User-Agent. A bare `antigravity-client`
+# works only for `claude-*`, while `gemini-4-*` returns 404 "Requested entity
+# was not found"; the CLI's own User-Agent (`antigravity/cli/<version>`) works
+# for all models. Read the version from the installed `agy` binary — the
+# server rejects unsupported versions — and fall back to the constant otherwise.
 USER_AGENT_FALLBACK_VERSION = "1.5.25"
 
 
 @functools.lru_cache(maxsize=1)
 def cli_version(timeout: float = 20.0) -> str | None:
-    """Версия установленного `agy`; None, если его нет или он не ответил."""
+    """Version of the installed `agy` binary, or None if missing/unresponsive."""
     try:
         proc = subprocess.run(
             ["agy", "--version"], capture_output=True, timeout=timeout, check=False
@@ -59,15 +59,15 @@ def cli_version(timeout: float = 20.0) -> str | None:
 
 
 def user_agent() -> str:
-    """User-Agent в формате CLI, под которым сервер отдаёт модели."""
+    """CLI-style User-Agent accepted by the server for all models."""
     return f"antigravity/cli/{cli_version() or USER_AGENT_FALLBACK_VERSION}"
 
 
-# Каким клиентом представляться в loadCodeAssist.
+# Client identity reported to loadCodeAssist.
 CLIENT_METADATA = {"ideType": "ANTIGRAVITY", "pluginType": "GEMINI"}
 
-# client_id, найденные в строках /usr/bin/agy; для installed-app flow
-# (PKCE) секрет не обязателен, поэтому шлём только client_id.
+# client_id values found in `/usr/bin/agy` strings; for installed-app flow
+# (PKCE) a client_secret is optional in theory, though Google still asks for it.
 OAUTH_CLIENT_IDS: tuple[str, ...] = (
     "884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com",
     "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
@@ -91,7 +91,7 @@ FINISH_REASONS = {
 
 
 class AntigravityError(RuntimeError):
-    """Ошибка моста. `status` — HTTP-код upstream, если он был."""
+    """Bridge error. `status` holds the upstream HTTP status when available."""
 
     def __init__(self, message: str, *, status: int | None = None, code: str | None = None) -> None:
         super().__init__(message)
@@ -99,7 +99,7 @@ class AntigravityError(RuntimeError):
         self.code = code
 
 
-# --- токен -----------------------------------------------------------------
+# --- tokens -----------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -128,23 +128,23 @@ def _parse_time(value: Any) -> datetime | None:
 
 
 def parse_stored(raw: bytes | str) -> Credentials:
-    """Разбирает секрет keyring: {"token": {...}, "auth_method": ...}."""
+    """Parse keyring secret payload: {"token": {...}, "auth_method": ...}."""
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise AntigravityError("сохранённый токен — не JSON") from exc
+        raise AntigravityError("stored token is not valid JSON") from exc
     token = data.get("token", data) if isinstance(data, dict) else data
     if isinstance(token, str):
         try:
             token = json.loads(token)
         except json.JSONDecodeError as exc:
-            raise AntigravityError("вложенный токен — не JSON") from exc
+            raise AntigravityError("nested token is not valid JSON") from exc
     if not isinstance(token, dict):
-        raise AntigravityError("неизвестный формат сохранённого токена")
+        raise AntigravityError("unrecognized stored token format")
     access = token.get("access_token")
     if not isinstance(access, str) or not access:
-        raise AntigravityError("в сохранённом токене нет access_token")
+        raise AntigravityError("stored token is missing access_token")
     return Credentials(
         access_token=access,
         refresh_token=token.get("refresh_token") or None,
@@ -153,7 +153,7 @@ def parse_stored(raw: bytes | str) -> Credentials:
 
 
 def _secret_env() -> dict[str, str]:
-    """Собирает окружение для secret-tool, если шина не проброшена."""
+    """Build environment for secret-tool when DBUS_SESSION_BUS_ADDRESS is unset."""
     env = dict(os.environ)
     if not env.get("DBUS_SESSION_BUS_ADDRESS"):
         uid = os.getuid()
@@ -169,16 +169,16 @@ def load_from_keyring(timeout: float = 15.0) -> Credentials:
             command, capture_output=True, timeout=timeout, env=_secret_env(), check=False
         )
     except FileNotFoundError as exc:
-        raise AntigravityError("нет `secret-tool` (пакет libsecret)") from exc
+        raise AntigravityError("`secret-tool` not found (install libsecret)") from exc
     except subprocess.TimeoutExpired as exc:
-        raise AntigravityError("keyring не ответил за отведённое время") from exc
+        raise AntigravityError("keyring lookup timed out") from exc
     if proc.returncode != 0 or not proc.stdout.strip():
-        raise AntigravityError("в keyring нет записи Antigravity — один раз войди через `agy`")
+        raise AntigravityError("no Antigravity entry in keyring — sign in once via `agy`")
     return parse_stored(proc.stdout)
 
 
 def load_credentials(token_file: str | None = None) -> Credentials:
-    """keyring, затем $AGY_TOKEN, либо явный JSON-файл."""
+    """Load credentials from keyring, $AGY_TOKEN, or an explicit JSON file."""
     if token_file:
         with open(os.path.expanduser(token_file), "rb") as handle:
             return parse_stored(handle.read())
@@ -189,7 +189,7 @@ def load_credentials(token_file: str | None = None) -> Credentials:
 
 
 class TokenProvider:
-    """Отдаёт access_token и обновляет его по refresh_token."""
+    """Provides access_token and refreshes it using refresh_token."""
 
     def __init__(
         self,
@@ -211,7 +211,7 @@ class TokenProvider:
         return self._credentials
 
     def invalidate(self) -> None:
-        """Сбросить кэш: следующий вызов перечитает keyring."""
+        """Clear cached credentials so the next call reloads from keyring."""
         self._credentials = None
 
     def token(self) -> str:
@@ -223,7 +223,7 @@ class TokenProvider:
 
     def refresh(self, creds: Credentials) -> Credentials:
         if not creds.refresh_token:
-            raise AntigravityError("токен истёк, refresh_token нет — запусти `agy`", status=401)
+            raise AntigravityError("token expired and no refresh_token available — run `agy`", status=401)
         last_error: Exception | None = None
         for client_id in self._client_ids:
             body = urllib.parse.urlencode(
@@ -246,7 +246,7 @@ class TokenProvider:
                 last_error = exc
                 continue
             except OSError as exc:
-                raise AntigravityError(f"oauth недоступен: {exc}") from exc
+                raise AntigravityError(f"oauth unreachable: {exc}") from exc
             expires_in = payload.get("expires_in")
             expiry = (
                 datetime.now(timezone.utc) + timedelta(seconds=int(expires_in))
@@ -258,16 +258,16 @@ class TokenProvider:
                 refresh_token=payload.get("refresh_token") or creds.refresh_token,
                 expiry=expiry,
             )
-        # Google требует client_secret, которого в бинаре для этих client_id
-        # нет. Зато сам CLI обновляет токен штатно и кладёт его в keyring,
-        # поэтому просим это сделать его и перечитываем запись.
+        # Google requires a client_secret not present in the binary for these
+        # client_ids. The CLI itself refreshes the token cleanly and updates
+        # the keyring entry, so invoke it and reload.
         via_cli = self._refresh_via_cli()
         if via_cli is not None:
             return via_cli
-        raise AntigravityError("не удалось обновить токен", status=401) from last_error
+        raise AntigravityError("failed to refresh token", status=401) from last_error
 
     def _refresh_via_cli(self, timeout: float = 120.0) -> Credentials | None:
-        """Запускает `agy models` — он обновляет токен в keyring — и перечитывает его."""
+        """Run `agy models` to refresh the keyring entry, then reload it."""
         try:
             subprocess.run(
                 ["agy", "models"], capture_output=True, timeout=timeout, check=False
@@ -281,7 +281,7 @@ class TokenProvider:
         return None if fresh.expires_within() else fresh
 
 
-# --- каталог моделей -------------------------------------------------------
+# --- model catalog ----------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -321,12 +321,12 @@ def parse_models(data: dict) -> list[ModelInfo]:
     return models
 
 
-# --- уровень мышления в id модели -----------------------------------------
+# --- thinking level in model ID ---------------------------------------------
 
-# Уровень зашит в id: `claude-opus-5-5-high`, `gemini-4-neon-xhigh`. Клиент
-# выбирает модель без суффикса, а уровень берётся из `reasoning_effort`
-# (по умолчанию `medium`), поэтому в /v1/models одна запись на модель, а не
-# запись на каждый уровень.
+# Thinking level is encoded in the ID: `claude-opus-5-5-high`, `gemini-4-neon-xhigh`.
+# Clients pick a base model ID without the suffix, and the level comes from
+# `reasoning_effort` (defaulting to `medium`), so `/v1/models` exposes one entry
+# per model rather than one per level.
 EFFORT_SUFFIXES: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "medium"
 _LEVEL_IN_NAME = re.compile(
@@ -335,7 +335,7 @@ _LEVEL_IN_NAME = re.compile(
 
 
 def split_effort_suffix(model_id: str) -> tuple[str, str | None]:
-    """`claude-opus-5-5-high` -> (`claude-opus-5-5`, `high`); иначе (id, None)."""
+    """`claude-opus-5-5-high` -> (`claude-opus-5-5`, `high`); otherwise (id, None)."""
     base, _, suffix = model_id.rpartition("-")
     if base and suffix in EFFORT_SUFFIXES:
         return base, suffix
@@ -343,24 +343,24 @@ def split_effort_suffix(model_id: str) -> tuple[str, str | None]:
 
 
 def base_model_id(model_id: str) -> str:
-    """id модели без уровня мышления."""
+    """Model ID stripped of any thinking level suffix."""
     return split_effort_suffix(model_id)[0]
 
 
 def effort_suffix(effort: Any) -> str:
-    """`reasoning_effort` -> суффикс id; неизвестный уровень считается medium."""
+    """Map `reasoning_effort` to an ID suffix; unknown values default to medium."""
     if isinstance(effort, str) and effort in EFFORT_SUFFIXES:
         return effort
     return DEFAULT_EFFORT
 
 
 def resolve_model_id(model: str, effort: Any, available: Sequence[str]) -> str:
-    """Подставляет уровень мышления в id модели.
+    """Apply thinking level suffix to a model ID.
 
-    Точный id из каталога (клиент сам прислал `-high`) не трогаем. Иначе берём
-    `-<effort>`, при его отсутствии у аккаунта — `-medium`, затем любой
-    доступный уровень этой модели: набор уровней у аккаунтов разный.
-    Неизвестную модель возвращаем как есть, 404 решает вызывающий.
+    Exact IDs already present in the catalog (e.g. client sent `-high`) are kept
+    as-is. Otherwise append `-<effort>`, falling back to `-medium` and then any
+    available level for that model since accounts expose different level sets.
+    Unknown models are returned unchanged so the caller can return 404.
     """
     known = set(available)
     base, suffix = split_effort_suffix(model)
@@ -380,7 +380,7 @@ def resolve_model_id(model: str, effort: Any, available: Sequence[str]) -> str:
 
 
 def collapse_models(models: Sequence[ModelInfo]) -> list[ModelInfo]:
-    """Каталог без уровней: один пункт на модель, уровень задаёт effort."""
+    """Catalog without effort suffixes: one entry per model, level via effort."""
     collapsed: dict[str, ModelInfo] = {}
     for model in models:
         base = base_model_id(model.id)
@@ -391,17 +391,17 @@ def collapse_models(models: Sequence[ModelInfo]) -> list[ModelInfo]:
     return list(collapsed.values())
 
 
-# --- каталог, который показывает сам CLI ------------------------------------
+# --- CLI model list ---------------------------------------------------------
 
-# Серверный `fetchAvailableModels` отдаёт только те модели, что включены
-# аккаунту: у аккаунта бывают выключены целые семейства (`gemini-4-neon-*`,
-# `gemini-4-carbon-*`), хотя CLI их всё равно предлагает. `agy models` —
-# собственный список выбора модели, поэтому /v1/models склеивает оба источника.
-# Модели не выдумываются: только то, что реально пришло от сервера или CLI.
+# Server-side `fetchAvailableModels` returns only models enabled for the
+# account: entire families (`gemini-4-neon-*`, `gemini-4-carbon-*`) can be
+# omitted even though the CLI still offers them. `agy models` prints the
+# CLI's own model list, so `/v1/models` merges both sources without inventing
+# IDs.
 
 
 def parse_cli_models(text: str) -> list[ModelInfo]:
-    """Вывод `agy models` (`id<TAB>display`) -> каталог."""
+    """Parse `agy models` output (`id<TAB>display`) into ModelInfo entries."""
     models: list[ModelInfo] = []
     for line in text.splitlines():
         model_id, tab, name = line.partition("\t")
@@ -413,10 +413,10 @@ def parse_cli_models(text: str) -> list[ModelInfo]:
 
 
 def load_cli_models(timeout: float = 60.0) -> list[ModelInfo]:
-    """`agy models` — список моделей, который видит сам CLI.
+    """Run `agy models` to get the CLI's own model catalog.
 
-    Запуск может не удаться (нет `agy`, нет сети, протух токен); тогда список
-    пустой, и остаётся live-каталог. Подставлять вместо него догадки незачем.
+    May fail (missing `agy`, offline, expired token), in which case an empty
+    list is returned and the live catalog stands on its own.
     """
     try:
         proc = subprocess.run(
@@ -434,7 +434,7 @@ def load_cli_models(timeout: float = 60.0) -> list[ModelInfo]:
 
 
 def merge_models(primary: Sequence[ModelInfo], extra: Sequence[ModelInfo]) -> list[ModelInfo]:
-    """`primary` задаёт порядок и описание, `extra` добавляет недостающие id."""
+    """Keep order and metadata from `primary`, appending missing IDs from `extra`."""
     merged = list(primary)
     seen = {model.id for model in merged}
     for model in extra:
@@ -445,13 +445,12 @@ def merge_models(primary: Sequence[ModelInfo], extra: Sequence[ModelInfo]) -> li
     return merged
 
 
-# --- квоты ------------------------------------------------------------------
+# --- quotas -----------------------------------------------------------------
 
-# `agy usage --json` отдаёт квоту уже сгруппированной: группы моделей
-# ("Gemini Models", "Claude and GPT models"), в каждой — окна с
-# `remaining_fraction` и `reset_time`. Сам `v1internal:retrieveUserQuota`
-# отдаёт плоские `buckets` без окон, поэтому группировку берём у CLI: она
-# меняется вместе с сервером и конфигом аккаунта, а не с нами.
+# `agy usage --json` returns grouped quotas ("Gemini Models", "Claude and GPT
+# models"), each with windows carrying `remaining_fraction` and `reset_time`.
+# Raw `v1internal:retrieveUserQuota` returns flat `buckets` without windows,
+# so grouping comes from the CLI.
 WINDOW_ORDER: tuple[str, ...] = ("5h", "weekly")
 
 
@@ -460,10 +459,10 @@ def _percent(fraction: float) -> float:
 
 
 def normalize_limits(data: dict) -> dict:
-    """`agy usage --json` -> понятный ответ для /v1/limits.
+    """Normalize `agy usage --json` output into the `/v1/limits` response.
 
-    Внутри группы окна идут от короткого к длинному (`5h`, `weekly`); у каждого
-    видно, сколько осталось, сколько уже израсходовано и когда обнулится.
+    Windows inside each group are ordered shortest to longest (`5h`, `weekly`),
+    with remaining/used percentages and reset timestamps.
     """
     command = data.get("command") if isinstance(data, dict) else None
     payload = command.get("data") if isinstance(command, dict) else None
@@ -479,7 +478,7 @@ def normalize_limits(data: dict) -> dict:
                 continue
             fraction = bucket.get("remaining_fraction")
             if not isinstance(fraction, (int, float)):
-                continue  # не окно квоты (например, кредиты) — не выдумываем
+                continue  # non-window entry (e.g. credits) — skip rather than guessing
             fraction = min(1.0, max(0.0, float(fraction)))
             window = str(bucket.get("window") or "")
             windows.append(
@@ -517,28 +516,28 @@ def normalize_limits(data: dict) -> dict:
 
 
 def load_limits(timeout: float = 120.0) -> dict:
-    """Квота аккаунта: `agy usage --json`, разобранный и приведённый в порядок."""
+    """Account quota: parsed and normalized output from `agy usage --json`."""
     try:
         proc = subprocess.run(
             ["agy", "usage", "--json"], capture_output=True, timeout=timeout, check=False
         )
     except FileNotFoundError as exc:
-        raise AntigravityError("нет `agy` — квоту взять неоткуда") from exc
+        raise AntigravityError("`agy` not found — cannot load quota") from exc
     except subprocess.TimeoutExpired as exc:
-        raise AntigravityError("`agy usage` не ответил за отведённое время") from exc
+        raise AntigravityError("`agy usage` timed out") from exc
     if proc.returncode != 0:
         message = proc.stderr.decode("utf-8", "replace").strip()[:300]
-        raise AntigravityError(message or f"`agy usage` вернул код {proc.returncode}", status=502)
+        raise AntigravityError(message or f"`agy usage` exited with code {proc.returncode}", status=502)
     try:
         data = json.loads(proc.stdout)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise AntigravityError("`agy usage --json` вернул не JSON", status=502) from exc
+        raise AntigravityError("`agy usage --json` did not return valid JSON", status=502) from exc
     if not isinstance(data, dict):
-        raise AntigravityError("`agy usage --json` вернул не объект", status=502)
+        raise AntigravityError("`agy usage --json` did not return a JSON object", status=502)
     status = str(data.get("status") or "").upper()
     if status not in {"", "SUCCESS"}:
         detail = str(data.get("response") or "").strip()
-        raise AntigravityError(detail or f"`agy usage` статус {status}", status=502)
+        raise AntigravityError(detail or f"`agy usage` status {status}", status=502)
     return normalize_limits(data)
 
 
@@ -555,10 +554,10 @@ _SCHEMA_TYPES = {
 
 
 def sanitize_schema(schema: Any) -> dict:
-    """JSON Schema из OpenAI -> Schema, которую принимает GenerateContent.
+    """OpenAI JSON Schema -> GenerateContent Schema.
 
-    Gemini знает только часть полей: `additionalProperties`, `default`,
-    `$defs` и прочие ключи отбрасываются, а типы пишутся заглавными.
+    Gemini supports a subset of JSON Schema: `additionalProperties`, `default`,
+    `$defs`, and unknown keys are stripped, and types are uppercased.
     """
     if not isinstance(schema, dict):
         return {"type": "OBJECT"}
@@ -608,7 +607,7 @@ def sanitize_schema(schema: Any) -> dict:
 
 
 def to_gemini_function(tool: Any) -> dict | None:
-    """Один OpenAI tool -> FunctionDeclaration; не-function отбрасывается."""
+    """Convert one OpenAI tool to FunctionDeclaration; ignore non-function tools."""
     if not isinstance(tool, dict) or tool.get("type") != "function":
         return None
     function = tool.get("function")
@@ -641,7 +640,7 @@ def requested_tool_names(body: dict) -> set[str]:
 
 
 def to_gemini_tool_config(body: dict) -> dict | None:
-    """tool_choice OpenAI -> toolConfig.functionCallingConfig."""
+    """Map OpenAI tool_choice to toolConfig.functionCallingConfig."""
     if not tool_declarations(body.get("tools")):
         return None
     choice = body.get("tool_choice")
@@ -660,10 +659,10 @@ def to_gemini_tool_config(body: dict) -> dict | None:
 
 
 def _encode_call_id(signature: str | None) -> str:
-    """OpenAI id вызова.
+    """Build an OpenAI tool call ID.
 
-    Gemini для thinking-моделей требует вернуть thoughtSignature следующего
-    запроса, поэтому подпись едет внутри id: клиент возвращает id как есть.
+    Thinking models require returning `thoughtSignature` on the next turn, so
+    we embed it in the call ID and extract it when the client sends it back.
     """
     if not signature:
         return f"call_{uuid.uuid4().hex[:24]}"
@@ -704,7 +703,7 @@ def _arguments_object(arguments: Any) -> dict:
 
 
 def _tool_response(content: Any) -> dict:
-    """Тело functionResponse: Gemini ждёт объект, а не строку."""
+    """Build a functionResponse object (Gemini expects a dict, not a raw string)."""
     text = content_text(content)
     stripped = text.strip()
     parsed = _json_object(stripped) if stripped else None
@@ -753,7 +752,7 @@ def _assistant_parts(message: dict, call_names: dict[str, str]) -> list[dict]:
     return parts
 
 
-# --- перевод OpenAI -> Gemini ---------------------------------------------
+# --- OpenAI -> Gemini translation -------------------------------------------
 
 
 def content_text(content: Any) -> str:
@@ -773,10 +772,10 @@ def content_text(content: Any) -> str:
 
 
 def to_gemini_request(body: dict) -> dict:
-    """OpenAI chat.completions -> GenerateContentRequest.
+    """Translate OpenAI chat.completions payload into GenerateContentRequest.
 
-    `tools` становятся `functionDeclarations`, история с `tool_calls` и
-    `role: "tool"` — парами `functionCall` / `functionResponse`.
+    `tools` become `functionDeclarations`, and `tool_calls` / `role: "tool"`
+    history becomes `functionCall` / `functionResponse` parts.
     """
     contents: list[dict] = []
     system: list[str] = []
@@ -815,7 +814,7 @@ def to_gemini_request(body: dict) -> dict:
             _append_parts(contents, "user", [{"text": text}])
 
     if not contents:
-        raise AntigravityError("'messages' не содержат ни одного сообщения", status=400, code="invalid_value")
+        raise AntigravityError("'messages' must not be empty", status=400, code="invalid_value")
 
     request: dict[str, Any] = {"contents": contents}
     if system:
@@ -857,7 +856,7 @@ def to_gemini_request(body: dict) -> dict:
 
 
 def response_text(payload: dict) -> tuple[str, str]:
-    """(текст, reasoning) из GenerateContentResponse."""
+    """Extract (text, reasoning) from GenerateContentResponse."""
     text: list[str] = []
     reasoning: list[str] = []
     for candidate in payload.get("candidates") or []:
@@ -875,7 +874,7 @@ def response_text(payload: dict) -> tuple[str, str]:
 
 
 def extract_tool_calls(payload: dict) -> list[dict]:
-    """functionCall-части ответа: [{"name", "arguments", "signature"}]."""
+    """Extract functionCall parts as [{"name", "arguments", "signature"}]."""
     calls: list[dict] = []
     for candidate in payload.get("candidates") or []:
         if not isinstance(candidate, dict):
@@ -909,7 +908,7 @@ def extract_tool_calls(payload: dict) -> list[dict]:
 
 
 def make_tool_call(call: dict) -> dict:
-    """Внутренний вызов -> элемент tool_calls в формате OpenAI."""
+    """Format an internal call dict as an OpenAI tool_calls entry."""
     return {
         "id": _encode_call_id(call.get("signature")),
         "type": "function",
@@ -950,11 +949,11 @@ def _calls_from_payload(data: Any, allowed: set[str]) -> list[dict]:
 
 
 def tool_calls_from_text(text: str, allowed: set[str]) -> tuple[list[dict], str]:
-    """Вызовы, написанные текстом, -> нативные tool_calls.
+    """Convert text-formatted tool calls into native tool_calls.
 
-    Понимает `<tool_use>`/`<tool_call>`/`<function_call>`, ```json-блоки и
-    ответ целиком в виде JSON. Посторонний JSON не трогается: имя функции
-    должно совпасть с тем, что клиент действительно прислал в `tools`.
+    Supports `<tool_use>`/`<tool_call>`/`<function_call>`, ```json fenced
+    blocks, and bare JSON responses. Unrelated JSON is left untouched: the
+    function name must match a tool declared in the request's `tools`.
     """
     if not isinstance(text, str) or not text.strip() or not allowed:
         return [], text
@@ -1010,8 +1009,8 @@ def usage_from(payload: dict) -> dict | None:
     }
     if thoughts:
         usage["completion_tokens_details"] = {"reasoning_tokens": thoughts}
-    # Попадание в кэш промпта бэкенд сообщает только когда оно было,
-    # поэтому details пишем лишь при наличии поля; 0 значит «не попало».
+    # Backend includes cachedContentTokenCount only when prompt caching is active,
+    # so emit prompt_tokens_details only when the field is present (0 = miss).
     if "cachedContentTokenCount" in meta:
         usage["prompt_tokens_details"] = {
             "cached_tokens": int(meta.get("cachedContentTokenCount") or 0)
@@ -1019,11 +1018,11 @@ def usage_from(payload: dict) -> dict | None:
     return usage
 
 
-# --- клиент ----------------------------------------------------------------
+# --- client -----------------------------------------------------------------
 
 
 class AntigravityClient:
-    """Тонкий клиент v1internal: модели, ответ, поток."""
+    """Thin v1internal client: models, completion, stream."""
 
     def __init__(
         self,
@@ -1039,7 +1038,7 @@ class AntigravityClient:
         self.timeout = timeout
         self._project_resolved = project is not None
 
-    # -- служебное --
+    # -- helpers --
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -1081,8 +1080,8 @@ class AntigravityClient:
                     continue
                 return exc.code, body
             except OSError as exc:
-                raise AntigravityError(f"upstream недоступен: {exc}", status=502) from exc
-        raise AntigravityError("upstream дважды ответил 401", status=401)
+                raise AntigravityError(f"upstream unreachable: {exc}", status=502) from exc
+        raise AntigravityError("upstream returned 401 twice", status=401)
 
     def _open(self, path: str, payload: dict):
         for attempt in range(2):
@@ -1097,8 +1096,8 @@ class AntigravityClient:
                     self._message(body) or f"HTTP {exc.code}", status=exc.code
                 ) from exc
             except OSError as exc:
-                raise AntigravityError(f"upstream недоступен: {exc}", status=502) from exc
-        raise AntigravityError("upstream дважды ответил 401", status=401)
+                raise AntigravityError(f"upstream unreachable: {exc}", status=502) from exc
+        raise AntigravityError("upstream returned 401 twice", status=401)
 
     def _scoped(self, payload: dict) -> dict:
         self.ensure_project()
@@ -1136,14 +1135,14 @@ class AntigravityClient:
         try:
             data = json.loads(body)
         except json.JSONDecodeError as exc:
-            raise AntigravityError("каталог моделей — не JSON", status=502) from exc
+            raise AntigravityError("model catalog is not valid JSON", status=502) from exc
         models = parse_models(data)
         if not models:
-            raise AntigravityError("upstream вернул пустой каталог моделей", status=502)
+            raise AntigravityError("upstream returned an empty model catalog", status=502)
         return models
 
     def limits(self) -> dict:
-        """Квота аккаунта в понятном виде (группы -> окна 5h/weekly)."""
+        """Account quota grouped into 5h/weekly windows."""
         return load_limits()
 
     def generate(self, model: str, request: dict) -> dict:
@@ -1154,7 +1153,7 @@ class AntigravityClient:
         try:
             data = json.loads(body)
         except json.JSONDecodeError as exc:
-            raise AntigravityError("ответ upstream — не JSON", status=502) from exc
+            raise AntigravityError("upstream response is not valid JSON", status=502) from exc
         return data.get("response", data)
 
     def stream(self, model: str, request: dict) -> Iterator[dict]:

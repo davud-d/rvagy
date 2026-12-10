@@ -1,6 +1,6 @@
-"""Проверки моста к Antigravity: токен, модели, ответ, стриминг.
+"""Tests for the Antigravity bridge: tokens, models, completions, streaming.
 
-Живой API не вызывается: upstream и oauth поднимаются локально.
+No live API calls are made: upstream and OAuth endpoints run locally on loopback.
 """
 
 import json
@@ -59,10 +59,10 @@ def running(handler_class):
 
 
 CHAT = {"model": "gemini-4-hydrogen-medium",
-        "messages": [{"role": "user", "content": "привет"}]}
+        "messages": [{"role": "user", "content": "hello"}]}
 
-# Каталог upstream: уровень мышления зашит в id, у модели бывает несколько
-# вариантов, а есть и модели без уровней вовсе.
+# Upstream catalog: thinking level is encoded in the ID, a model can have
+# several variants, and some models have no levels at all.
 CATALOG = {
     "gemini-4-hydrogen-low": {"displayName": "Gemini 4 Hydrogen (Low)"},
     "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen (Medium)"},
@@ -79,10 +79,10 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "get_weather",
-            "description": "Погода в городе",
+            "description": "Weather in a city",
             "parameters": {
                 "type": "object",
-                "properties": {"city": {"type": "string", "description": "город"}},
+                "properties": {"city": {"type": "string", "description": "city name"}},
                 "required": ["city"],
                 "additionalProperties": False,
             },
@@ -96,12 +96,12 @@ def wants_text_tool(request: dict) -> bool:
 
 
 class FakeCloudCode(BaseHTTPRequestHandler):
-    """Подменяет v1internal: тот же конверт, что у настоящего API."""
+    """Mocks v1internal using the same envelope as the live API."""
 
     protocol_version = "HTTP/1.1"
     calls: list[dict] = []
 
-    def log_message(self, *args):  # тишина в выводе тестов
+    def log_message(self, *args):  # keep test output quiet
         pass
 
     def do_POST(self):
@@ -140,7 +140,7 @@ class FakeCloudCode(BaseHTTPRequestHandler):
                                       "totalTokenCount": 12},
                 })
             return self._json(200, {
-                "candidates": [{"content": {"parts": [{"text": "привет"}, {"text": "!"}]},
+                "candidates": [{"content": {"parts": [{"text": "hello"}, {"text": "!"}]},
                                 "finishReason": "STOP"}],
                 "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 5,
                                   "thoughtsTokenCount": 3, "totalTokenCount": 19},
@@ -177,10 +177,10 @@ class FakeCloudCode(BaseHTTPRequestHandler):
             ]
         else:
             events = [
-                {"response": {"candidates": [{"content": {"parts": [{"text": "при"}]}}],
+                {"response": {"candidates": [{"content": {"parts": [{"text": "hel"}]}}],
                               "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 1,
                                                 "totalTokenCount": 12}}},
-                {"response": {"candidates": [{"content": {"parts": [{"text": "вет"}]}}]}},
+                {"response": {"candidates": [{"content": {"parts": [{"text": "lo"}]}}]}},
                 {"response": {"candidates": [{"content": {"parts": [{"text": "!"}]},
                                               "finishReason": "STOP"}],
                               "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 3,
@@ -223,8 +223,8 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(FakeCloudCode.calls[1]["body"]["project"], "proj-42")
 
     def test_user_agent_matches_cli_format(self):
-        # Голое `antigravity-client` сервер принимает только для `claude-*`,
-        # `gemini-4-*` на него отвечают 404 «Requested entity was not found».
+        # A bare `antigravity-client` User-Agent works only for `claude-*`,
+        # while `gemini-4-*` returns 404 "Requested entity was not found".
         self.assertRegex(user_agent(), r"^antigravity/cli/\d+(?:\.\d+)+$")
 
     def test_client_sends_cli_user_agent(self):
@@ -245,10 +245,10 @@ class ClientTest(unittest.TestCase):
                     {
                         "model": "claude-opus-5-5-max",
                         "messages": [
-                            {"role": "system", "content": "будь краток"},
-                            {"role": "user", "content": "привет"},
-                            {"role": "assistant", "content": "здравствуй"},
-                            {"role": "user", "content": "ещё"},
+                            {"role": "system", "content": "be concise"},
+                            {"role": "user", "content": "hello"},
+                            {"role": "assistant", "content": "hi there"},
+                            {"role": "user", "content": "more"},
                         ],
                         "temperature": 0.2,
                         "max_tokens": 64,
@@ -262,7 +262,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(sent["project"], "proj-42")
         request = sent["request"]
         self.assertEqual([item["role"] for item in request["contents"]], ["user", "model", "user"])
-        self.assertEqual(request["systemInstruction"]["parts"][0]["text"], "будь краток")
+        self.assertEqual(request["systemInstruction"]["parts"][0]["text"], "be concise")
         self.assertEqual(request["generationConfig"]["temperature"], 0.2)
         self.assertEqual(request["generationConfig"]["maxOutputTokens"], 64)
         self.assertEqual(request["generationConfig"]["stopSequences"], ["\n\n"])
@@ -311,7 +311,7 @@ class ClientTest(unittest.TestCase):
 
 
 class ProxyTest(unittest.TestCase):
-    """Сервер целиком: /v1/models и /v1/chat/completions на подменённом upstream."""
+    """End-to-end server tests for /v1/models and /v1/chat/completions with a fake upstream."""
 
     def setUp(self):
         FakeCloudCode.calls = []
@@ -356,7 +356,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["display_name"], "Gemini 4 Hydrogen")
 
-        # id с уровнем тоже отвечает, но запись отдаётся без уровня
+        # Suffixed IDs also resolve, returning the unsuffixed entry
         status, _, body = self.request("/v1/models/gemini-4-hydrogen-high")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["id"], "gemini-4-hydrogen")
@@ -370,7 +370,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(status, 200)
         payload = json.loads(body)
         self.assertEqual(payload["object"], "chat.completion")
-        self.assertEqual(payload["choices"][0]["message"]["content"], "привет!")
+        self.assertEqual(payload["choices"][0]["message"]["content"], "hello!")
         self.assertEqual(payload["choices"][0]["finish_reason"], "stop")
         usage = payload["usage"]
         self.assertEqual(usage["prompt_tokens"], 11)
@@ -380,7 +380,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(headers["openai-model"], "gemini-4-hydrogen-medium")
 
     def chat(self, model, **extra):
-        body = {"model": model, "messages": [{"role": "user", "content": "привет"}], **extra}
+        body = {"model": model, "messages": [{"role": "user", "content": "hello"}], **extra}
         status, _, raw = self.request("/v1/chat/completions", body, method="POST")
         return status, json.loads(raw)
 
@@ -410,7 +410,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(self.sent_model(), "claude-opus-5-5-max")
 
     def test_missing_level_falls_back(self):
-        # уровня low в каталоге нет — берём ближайший доступный
+        # no `low` level in catalog — fall back to closest available
         status, _ = self.chat("claude-opus-5-5", reasoning_effort="low")
         self.assertEqual(status, 200)
         self.assertEqual(self.sent_model(), "claude-opus-5-5-high")
@@ -449,7 +449,7 @@ class ProxyTest(unittest.TestCase):
             for event in events
             if event["choices"]
         )
-        self.assertEqual(text, "привет!")
+        self.assertEqual(text, "hello!")
         self.assertEqual(events[-2]["choices"][0]["finish_reason"], "stop")
         self.assertEqual(events[-1]["usage"]["total_tokens"], 16)
 
@@ -473,7 +473,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(sent["toolConfig"]["functionCallingConfig"]["mode"], "AUTO")
 
     def test_text_tool_call_becomes_native(self):
-        body = dict(CHAT, messages=[{"role": "user", "content": "TEXT_TOOL: погода?"}], tools=TOOLS)
+        body = dict(CHAT, messages=[{"role": "user", "content": "TEXT_TOOL: weather?"}], tools=TOOLS)
         status, _, raw = self.request("/v1/chat/completions", body, method="POST")
         self.assertEqual(status, 200)
         choice = json.loads(raw)["choices"][0]
@@ -515,7 +515,7 @@ class ProxyTest(unittest.TestCase):
     def test_streaming_text_tool_call_becomes_native(self):
         body = dict(
             CHAT,
-            messages=[{"role": "user", "content": "TEXT_TOOL: погода?"}],
+            messages=[{"role": "user", "content": "TEXT_TOOL: weather?"}],
             tools=TOOLS,
             stream=True,
         )
@@ -619,7 +619,7 @@ class ToolTranslationTest(unittest.TestCase):
             {
                 "model": "m",
                 "messages": [
-                    {"role": "user", "content": "погода?"},
+                    {"role": "user", "content": "weather?"},
                     {
                         "role": "assistant",
                         "content": None,
@@ -667,7 +667,7 @@ class ToolTranslationTest(unittest.TestCase):
         self.assertNotIn("toolConfig", request)
 
 
-# Форма ответа `agy usage --json` (2026-12-10), значения урезаны.
+# Sample `agy usage --json` payload (2026-12-10), truncated.
 LIMITS_PAYLOAD = {
     "conversation_id": "",
     "status": "SUCCESS",
@@ -726,7 +726,7 @@ LIMITS_PAYLOAD = {
 
 
 class FakeLimitsClient:
-    """Клиент без сети: отдаёт заранее собранную квоту."""
+    """Offline mock client returning a prebuilt quota payload."""
 
     def __init__(self, result=None, error=None):
         self.result = result
@@ -808,7 +808,7 @@ class LimitsEndpointTest(unittest.TestCase):
             payload = json.loads(response.read())
         self.assertEqual(payload["object"], "limits")
         self.assertEqual(payload["groups"][0]["windows"][0]["window"], "5h")
-        # второй запрос в пределах TTL не запускает `agy` заново
+        # a second request within TTL does not re-invoke `agy`
         with urllib.request.urlopen(base + "/v1/limits", timeout=10) as response:
             json.loads(response.read())
         self.assertEqual(client.calls, 1)
@@ -824,7 +824,7 @@ class LimitsEndpointTest(unittest.TestCase):
 
 
 class FakeCatalogClient:
-    """Клиент без сети: отдаёт заранее собранный каталог моделей."""
+    """Offline mock client returning a prebuilt model catalog."""
 
     def __init__(self, models):
         self._models = models
@@ -859,7 +859,7 @@ class CliModelsTest(unittest.TestCase):
 
 
 class ModelsEndpointMergeTest(unittest.TestCase):
-    """`/v1/models` показывает и серверный каталог, и список самого CLI."""
+    """`/v1/models` combines the server catalog and the CLI model list."""
 
     def serve(self, client, cli_models):
         config = Config(antigravity=True, antigravity_client=client, cli_models=cli_models)
@@ -882,7 +882,7 @@ class ModelsEndpointMergeTest(unittest.TestCase):
 
         with urllib.request.urlopen(base + "/v1/models", timeout=10) as response:
             json.loads(response.read())
-        self.assertEqual(client.calls, 1)  # второй запрос — из кэша
+        self.assertEqual(client.calls, 1)  # second request served from cache
 
 
 class ParsingTest(unittest.TestCase):
@@ -926,11 +926,11 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(
             resolve_model_id("gemini-4-hydrogen", None, available), "gemini-4-hydrogen-medium"
         )
-        # xhigh у этой модели нет — откатываемся на medium
+        # no `xhigh` for this model — fall back to `medium`
         self.assertEqual(
             resolve_model_id("gemini-4-hydrogen", "xhigh", available), "gemini-4-hydrogen-medium"
         )
-        # клиент задал уровень сам — не переопределяем
+        # explicit client suffix is preserved
         self.assertEqual(
             resolve_model_id("gemini-4-hydrogen-low", "high", available), "gemini-4-hydrogen-low"
         )
@@ -955,7 +955,7 @@ class ParsingTest(unittest.TestCase):
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "city": {"type": "string", "description": "город"},
+                    "city": {"type": "string", "description": "city name"},
                     "days": {"type": ["integer", "null"], "default": 1},
                 },
                 "required": ["city"],
@@ -963,7 +963,7 @@ class ParsingTest(unittest.TestCase):
         )
         self.assertEqual(schema["type"], "OBJECT")
         self.assertNotIn("additionalProperties", schema)
-        self.assertEqual(schema["properties"]["city"], {"type": "STRING", "description": "город"})
+        self.assertEqual(schema["properties"]["city"], {"type": "STRING", "description": "city name"})
         self.assertTrue(schema["properties"]["days"]["nullable"])
         self.assertNotIn("default", schema["properties"]["days"])
         self.assertEqual(schema["required"], ["city"])
