@@ -671,6 +671,31 @@ class ToolTranslationTest(unittest.TestCase):
         call = request["contents"][0]["parts"][0]["functionCall"]
         self.assertRegex(call["id"], r"^[A-Za-z0-9_-]+$")
 
+    def test_tool_call_without_arguments_still_sends_args(self):
+        # Anthropic-format models reject the whole request when a tool_use block
+        # has no `input` (`messages.N.content.0.tool_use.input: Field required`),
+        # so a call without arguments must still carry `args: {}`.
+        for arguments in ("{}", "", None):
+            with self.subTest(arguments=arguments):
+                function: dict = {"name": "get_weather"}
+                if arguments is not None:
+                    function["arguments"] = arguments
+                request = to_gemini_request(
+                    {
+                        "model": "m",
+                        "messages": [
+                            {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [{"type": "function", "function": function}],
+                            }
+                        ],
+                        "tools": TOOLS,
+                    }
+                )
+                call = request["contents"][0]["parts"][0]["functionCall"]
+                self.assertEqual(call["args"], {})
+
     def test_upstream_id_is_short_and_stable(self):
         body = {
             "model": "m",

@@ -759,10 +759,15 @@ def _assistant_parts(message: dict, call_names: dict[str, str]) -> list[dict]:
         call_id = str(call.get("id") or "")
         if call_id:
             call_names[call_id] = name
-        payload: dict[str, Any] = {"name": name, "id": _call_part_id(call_id)}
-        arguments = _arguments_object(function.get("arguments"))
-        if arguments:
-            payload["args"] = arguments
+        payload: dict[str, Any] = {
+            "name": name,
+            "id": _call_part_id(call_id),
+            # Anthropic-format models need `tool_use.input` on every block, so
+            # `args` always goes out, empty object when the call has none:
+            # otherwise the server rejects the whole request with
+            # `messages.N.content.0.tool_use.input: Field required`.
+            "args": _arguments_object(function.get("arguments")),
+        }
         part: dict[str, Any] = {"functionCall": payload}
         signature = _decode_call_id(call_id)
         if signature:
