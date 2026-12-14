@@ -149,6 +149,19 @@ class DashboardServerTest(unittest.TestCase):
         self.assertIn(b"<!doctype html>", body.lower())
         self.assertIn(b"rvagy", body)
 
+    def test_dashboard_assets(self):
+        with serve() as base:
+            for route in ("/", "/dashboard", "/dashboard/"):
+                status, _, page = request(base, route)
+                self.assertEqual(status, 200)
+                self.assertIn(b'/dashboard/dashboard.css', page)
+                self.assertIn(b'/dashboard/dashboard.js', page)
+            for suffix, mime in (("css", "text/css"), ("js", "text/javascript")):
+                status, headers, body = request(base, "/dashboard/dashboard." + suffix)
+                self.assertEqual(status, 200)
+                self.assertIn(mime, headers["content-type"])
+                self.assertTrue(body.strip())
+
     def test_overview_and_detail(self):
         with serve() as base:
             request(base, "/v1/chat/completions", CHAT, method="POST")

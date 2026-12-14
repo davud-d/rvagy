@@ -187,8 +187,9 @@ translated either.
 
 ## Dashboard
 
-`http://127.0.0.1:8787/` serves a single-file dashboard (`dashboard.html`: no
-build step, no external assets, no network calls). Russian and English labels,
+`http://127.0.0.1:8787/` serves `dashboard.html`, `dashboard.css` and
+`dashboard.js` locally, with no build step or third-party assets. Animations
+respect the system's reduced-motion preference. Russian and English labels,
 a black, white and gray palette (red only when a quota window is nearly
 exhausted), recent requests with a token breakdown, a 14-day token
 chart, account quota as rings for the Gemini and Claude groups, and a drawer

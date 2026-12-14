@@ -135,6 +135,10 @@ def default_log_path() -> str:
 
 
 DASHBOARD_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
+DASHBOARD_ASSETS = {
+    "/dashboard/dashboard.css": ("dashboard.css", "text/css"),
+    "/dashboard/dashboard.js": ("dashboard.js", "text/javascript"),
+}
 _DASHBOARD_CACHE: dict[str, Any] = {"mtime": None, "body": b""}
 
 
@@ -839,10 +843,20 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- dashboard --
 
-    def _serve_dashboard(self) -> None:
-        body = dashboard_page()
+    def _serve_dashboard(self, path: str) -> None:
+        if path in DASHBOARD_ASSETS:
+            filename, content_type = DASHBOARD_ASSETS[path]
+            try:
+                with open(os.path.join(os.path.dirname(DASHBOARD_PATH), filename), "rb") as asset:
+                    body = asset.read()
+            except OSError:
+                self.send_error(404)
+                return
+        else:
+            body = dashboard_page()
+            content_type = "text/html"
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -850,7 +864,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self' 'unsafe-inline'; connect-src 'self'",
+            "script-src 'self'; connect-src 'self'",
         )
         self.end_headers()
         try:
@@ -981,8 +995,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
-        if path in ("/", "/dashboard", "/dashboard/"):
-            return self._serve_dashboard()
+        if path in ("/", "/dashboard", "/dashboard/") or path in DASHBOARD_ASSETS:
+            return self._serve_dashboard(path)
         if path == "/healthz":
             return self._send_json(200, {"status": "ok", "mode": self._mode(), "version": VERSION})
         if self.state.config.upstream and path.startswith("/v1"):
