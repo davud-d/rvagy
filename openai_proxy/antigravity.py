@@ -25,6 +25,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -200,6 +201,7 @@ class TokenProvider:
         client_ids: Sequence[str] = OAUTH_CLIENT_IDS,
         timeout: float = 30.0,
     ) -> None:
+        self._lock = threading.RLock()
         self._loader = loader
         self._oauth_url = oauth_url
         self._client_ids = tuple(client_ids)
@@ -207,20 +209,23 @@ class TokenProvider:
         self._credentials: Credentials | None = None
 
     def credentials(self) -> Credentials:
-        if self._credentials is None:
-            self._credentials = self._loader()
-        return self._credentials
+        with self._lock:
+            if self._credentials is None:
+                self._credentials = self._loader()
+            return self._credentials
 
     def invalidate(self) -> None:
         """Clear cached credentials so the next call reloads from keyring."""
-        self._credentials = None
+        with self._lock:
+            self._credentials = None
 
     def token(self) -> str:
-        creds = self.credentials()
-        if creds.expires_within():
-            self._credentials = self.refresh(creds)
-            creds = self._credentials
-        return creds.access_token
+        with self._lock:
+            creds = self.credentials()
+            if creds.expires_within():
+                self._credentials = self.refresh(creds)
+                creds = self._credentials
+            return creds.access_token
 
     def refresh(self, creds: Credentials) -> Credentials:
         if not creds.refresh_token:
@@ -1054,7 +1059,7 @@ class AntigravityClient:
         self.base = base.rstrip("/")
         self.project = project
         self.timeout = timeout
-        self._project_resolved = project is not None
+        self._project_lock = threading.Lock()
 
     # -- helpers --
 
@@ -1126,25 +1131,24 @@ class AntigravityClient:
     # -- api --
 
     def ensure_project(self) -> str | None:
-        if self._project_resolved:
-            return self.project
-        self._project_resolved = True
-        try:
+        with self._project_lock:
+            if self.project:
+                return self.project
             status, body = self._post(
                 "/v1internal:loadCodeAssist", {"metadata": dict(CLIENT_METADATA)}
             )
-        except AntigravityError:
-            return None
-        if status != 200:
-            return None
-        try:
-            data = json.loads(body)
-        except json.JSONDecodeError:
-            return None
-        project = data.get("cloudaicompanionProject") or data.get("cloudCodeProject")
-        if isinstance(project, str) and project:
-            self.project = project
-        return self.project
+            if status != 200:
+                raise AntigravityError(self._message(body) or 'Project lookup failed', status=status)
+            try:
+                data = json.loads(body)
+            except (ValueError, UnicodeError) as exc:
+                raise AntigravityError('Invalid project response', status=502) from exc
+            if isinstance(data, dict):
+                project = data.get('cloudaicompanionProject') or data.get('cloudCodeProject')
+                if isinstance(project, str) and project:
+                    self.project = project
+                    return project
+            raise AntigravityError('Missing project in account response', status=502)
 
     def models(self) -> list[ModelInfo]:
         status, body = self._post("/v1internal:fetchAvailableModels", self._scoped({}))

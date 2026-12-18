@@ -4,20 +4,24 @@ A local OpenAI-compatible server built solely on the Python standard library.
 Lets any client (SDK, coding agent, script) talk to a familiar OpenAI provider:
 the same endpoints, `usage`, `x-ratelimit-*` headers, SSE streaming, and
 `reasoning_effort`, including bridging a Google AI / Antigravity (`agy`)
-subscription by default.
+subscription only via explicit opt-in. [Google's FAQ](https://antigravity.google/docs/faq/) prohibits this credential use and raw model proxying; Antigravity access may be suspended.
 
 ```sh
 python3 -m openai_proxy.server --port 8787
 ```
 
-By default it runs in `antigravity` mode: requests go to your `agy` account
-through Cloud Code Assist and spend its quota. `--mock` runs a deterministic
-mock instead: the server tracks tokens and rate limits itself and replies with
+By default (or with `--mock`) it runs a deterministic mock: the server tracks tokens and rate limits itself and replies with
 text tagged `[mock:...]` so test responses cannot be mistaken for real ones.
 
 Default listen address is `127.0.0.1:8787` (`--host`, `--port`). Three modes
-are available: `antigravity` (default, live bridge using your keyring token),
-`--mock`, and `--upstream` (proxy to any OpenAI-compatible API).
+are mutually exclusive: `--antigravity` (live bridge), `--mock` (default), and
+`--upstream` (explicit provider URL). `OPENAI_UPSTREAM` no longer selects a mode.
+Set `OPENAI_PROXY_KEY` or `--api-key` to protect all API routes, including the
+dashboard data and forwarded requests. A local key is required for non-loopback
+binds and POSTs with an Origin header. Do not expose plain HTTP to untrusted networks.
+The local key is never used as the provider key. With local authentication, configure
+provider credentials separately if needed. POST bodies require Content-Length
+and are limited to 10 MiB; chunked uploads are not supported.
 
 ## Endpoints
 
@@ -39,7 +43,7 @@ are available: `antigravity` (default, live bridge using your keyring token),
 
 ## Response Headers
 
-Every response includes `x-request-id`, `openai-model`, `openai-organization`,
+Mock chat responses include `x-request-id`, `openai-model`, `openai-organization`,
 `openai-version`, `openai-processing-ms`, and a full set of rate-limit headers:
 
 ```
@@ -76,10 +80,10 @@ dependency, so treat mock counts as approximations.
 ## Antigravity Mode
 
 ```sh
-python3 -m openai_proxy.server
+python3 -m openai_proxy.server --antigravity
 ```
 
-This is the default mode. The server reads the OAuth token from the same
+This mode spends account quota. The server reads the OAuth token from the same
 system keyring entry used by `agy`
 (`service=gemini`, `username=antigravity`), refreshes expired tokens, and
 translates requests into the internal Cloud Code Assist API:
@@ -99,12 +103,9 @@ Token refresh goes through `agy models` when the direct OAuth endpoint asks for
 a `client_secret`: `agy models` refreshes the keyring entry cleanly and the
 bridge reloads it from the keyring.
 
-- `/v1/models` — merges the live catalog from `fetchAvailableModels` with the
-  CLI's own list (`agy models`), cached for 5 minutes: one entry per model with
-  `display_name` stripped of level suffixes. The server endpoint omits model
-  families disabled on the account (`gemini-4-neon-*`, `gemini-4-carbon-*`)
-  even when the CLI still lists them, so merging exposes them without inventing
-  IDs. If both sources fail, an error is returned rather than an empty list.
+- `/v1/models` uses the provider catalog without adding CLI-only IDs. The cache
+  is fresh for 5 minutes and can serve stale entries for at most 5 more minutes
+  on server errors, not on authorization failures.
 - Model IDs in requests omit the effort suffix (`claude-opus-5-5`,
   `gemini-4-neon`): the thinking level (`-low`, `-medium`, `-high`, `-xhigh`,
   `-max`) is derived from `reasoning_effort` (defaulting to `medium`). If the
@@ -121,7 +122,8 @@ bridge reloads it from the keyring.
 - `tools` are translated to native tool calls: `functionDeclarations` in the
   request, `tool_calls` in the response (`finish_reason: "tool_calls"`), and
   `role: "tool"` history into `functionResponse`. `thoughtSignature` is encoded
-  inside the call `id` and round-tripped back to the backend. If a model emits
+  inside the call `id` and round-tripped back to the backend. Text remains text
+  unless `--text-tools` is enabled. With that unsafe option, if a model emits
   a text-formatted tool call (`<tool_use>`, `<tool_call>`, or a ```` ```json ````
   fenced block), it is converted into native `tool_calls`; unrelated JSON is left
   untouched. `tool_choice` (`none`/`required`/named function) maps to
@@ -197,7 +199,12 @@ with the system prompt, user prompt, response, reasoning, tool calls and error
 of one request. Search, model and status filters, a live-update toggle, and
 `/` to focus the search field.
 
-Every chat completion goes through the journal (`request_log.py`): the last 500
+By default the journal stores metadata only. `--log-content` enables sensitive
+prompt, response, reasoning, error and tool data, including access to old content.
+Without it legacy content is hidden, not erased. Prefix estimates use keyed hashes.
+Normal records are compacted at startup and on writes after expiry or 5,250 rows,
+keeping up to 5,000 rows. Legacy lines over 1 MiB are skipped and retained by
+count rather than age. For journaled completions (`request_log.py`), the last 500
 records stay in memory and, when a log path is set, each one is appended as
 JSONL so daily totals survive a restart (14 days of totals, 30 days retained in
 the file, `0600` permissions because records carry prompt text). `--no-log`
@@ -232,7 +239,11 @@ supplied via `$OPENAI_API_KEY`.
 | `--rpm-scale`, `--tpm-scale` | Limit multipliers (useful for testing 429) |
 | `--chunk-delay` | Delay between SSE chunks in seconds |
 | `--mock` | Mock mode: deterministic replies, no live calls |
-| `--antigravity` | Antigravity mode (default); kept as a compatibility alias |
+| `--antigravity` | Explicit live bridge; risk of suspension |
+| `--log-content` | Opt into sensitive content in memory and, unless `--no-log`, on disk |
+| `--text-tools` | Enable unsafe text-to-tool fallback; examples may become calls |
+| `--max-concurrent` | Concurrent live POST limit, including streams (default 4) |
+| `--max-rpm` | Live POSTs per rolling minute across clients (default 30); local 429 includes Retry-After. Not a token or monetary cap. |
 | `--antigravity-base` | Override Cloud Code Assist base URL |
 | `--project` | GCP project ID; resolved via `loadCodeAssist` by default |
 | `--token-file` | Read OAuth token JSON from file instead of keyring |
@@ -242,7 +253,7 @@ supplied via `$OPENAI_API_KEY`.
 ## Tests
 
 ```sh
-python3 -m unittest openai_proxy.tests.test_server openai_proxy.tests.test_antigravity openai_proxy.tests.test_dashboard openai_proxy.tests.test_anthropic openai_proxy.tests.test_responses -v
+python3 -m unittest discover -s openai_proxy/tests -v
 ```
 
 Covered: model listing, response shape and usage, prompt-token growth, effort
@@ -265,7 +276,7 @@ streaming, and against the bridge with a fake upstream client, so `system`,
 
 ## Known Limits
 
-- Live API verified on 2026-12-10: `/v1/models` returns the merged catalog,
+- Historical results before hardening (not a current availability guarantee), 2026-12-10: `/v1/models` returns the merged catalog,
   `claude-opus-5-5-high`, `claude-sonnet-5-5-low`, `gemini-4-neon`, and
   `gemini-4-carbon` respond, and SSE with usage works. `404` on `gemini-4-*`
   was caused by the `User-Agent`: a bare `antigravity-client` worked only for

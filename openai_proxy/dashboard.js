@@ -38,7 +38,7 @@
       quota: "quota",
       quota_note: "from agy usage",
       quota_unavailable: "quota is not available",
-      quota_mock_hint: "mock mode: restart the server without --mock to read account limits",
+      quota_mock_hint: "mock mode: account limits are unavailable in mock mode",
       quota_error: "could not read the quota",
       weekly: "weekly",
       five_hours: "5 h",
@@ -155,7 +155,7 @@
       quota: "квоты",
       quota_note: "из agy usage",
       quota_unavailable: "квоты недоступны",
-      quota_mock_hint: "мок-режим: запусти сервер без --mock, чтобы читать лимиты аккаунта",
+      quota_mock_hint: "мок-режим: лимиты аккаунта недоступны",
       quota_error: "не удалось прочитать квоты",
       weekly: "неделя",
       five_hours: "5 ч",
@@ -1309,7 +1309,7 @@
 
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) {
+      if (!document.hidden && state.live) {
         refresh();
         refreshLimits();
       }
@@ -1342,7 +1342,7 @@
       refresh();
     }, 5000);
     setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || !state.live) return;
       refreshLimits();
       loadModels();
     }, 60000);

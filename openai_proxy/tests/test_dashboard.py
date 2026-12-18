@@ -83,7 +83,7 @@ class JournalTest(unittest.TestCase):
     def test_file_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "requests.jsonl")
-            log = RequestLog(path)
+            log = RequestLog(path, include_content=True)
             log.add(
                 make_record(
                     "a",
@@ -96,7 +96,7 @@ class JournalTest(unittest.TestCase):
             )
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
-            reloaded = RequestLog(path)
+            reloaded = RequestLog(path, include_content=True)
             records, total = reloaded.list_records()
             self.assertEqual(total, 1)
             self.assertEqual(records[0]["id"], "a")
@@ -107,7 +107,7 @@ class JournalTest(unittest.TestCase):
             self.assertEqual(reloaded.summary()["today"]["total"], 110)
 
     def test_filters_and_search(self):
-        log = RequestLog()
+        log = RequestLog(include_content=True)
         log.add(make_record("a", "p1", prompt=10, completion=1, total=11))
         failed = make_record(
             "b", "p2", prompt=10, completion=1, total=11, model="gemini-4-neon", status="error"
@@ -163,7 +163,7 @@ class DashboardServerTest(unittest.TestCase):
                 self.assertTrue(body.strip())
 
     def test_overview_and_detail(self):
-        with serve() as base:
+        with serve(log_content=True) as base:
             request(base, "/v1/chat/completions", CHAT, method="POST")
             with_system = {
                 "model": "claude-opus-5-5",
@@ -220,7 +220,7 @@ class DashboardServerTest(unittest.TestCase):
         self.assertEqual(payload["groups"], [])
 
     def test_search_filter_in_api(self):
-        with serve() as base:
+        with serve(log_content=True) as base:
             request(base, "/v1/chat/completions", CHAT, method="POST")
             _, _, body = request(base, "/dashboard/api/overview?q=hello")
             matched = json.loads(body)

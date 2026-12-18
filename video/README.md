@@ -1,5 +1,7 @@
 # video
 
+> Historical recordings: the current server starts in mock mode. The live bridge now requires `--antigravity` and carries [account risk](../README.md#install-and-run). Request content is hidden by default.
+
 Two silent guide films for rvagy, 1:31 each and 1920×1080 at 25 fps:
 `out/rvagy-guide.mp4` with Russian on-screen text and `out/rvagy-guide-en.mp4`
 with English. They share the layout and the cuts; only the prose and the two

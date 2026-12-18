@@ -4,17 +4,15 @@ rvagy lets OpenAI Chat Completions clients use models from an Antigravity CLI (`
 
 ## Install and run
 
-Download or clone the repository and open its root directory. The server runs from source with Python 3 and uses only the standard library. On Linux, install `agy` and `secret-tool` (from `libsecret` on Arch), sign in with `agy`, then start the server:
+From the repository root, run the local mock with Python 3 (standard library only):
 
 ```sh
 python3 -m openai_proxy.server
 ```
 
-It listens on `127.0.0.1:8787` and bridges requests to your Antigravity account, spending its quota. Open `http://127.0.0.1:8787/` for the dashboard: recent requests, token usage and cache reuse, a daily chart, and account quota (English/Russian). To test a client without an account, run the mock server instead:
+Open `http://127.0.0.1:8787/` for the dashboard. Mock is the default, even with `OPENAI_UPSTREAM` set. For supported live inference, use `--upstream` with an authorized OpenAI-compatible API. Set `OPENAI_PROXY_KEY` for local authentication. Only metadata is journaled unless you opt into `--log-content`.
 
-```sh
-python3 -m openai_proxy.server --mock
-```
+**Account risk:** the experimental `--antigravity` bridge uses the signed-in `agy` account and its quota (Linux: `agy` and `secret-tool` from libsecret). [Google's FAQ](https://antigravity.google/docs/faq/) prohibits using Antigravity credentials in third-party tools and raw model proxies. Access to Antigravity may be suspended. Local limits do not change these terms.
 
 Connect a client: [English](docs/clients.md) · [Русский](docs/clients.ru.md). For upstream forwarding, flags and quota endpoints, see the [server reference](openai_proxy/README.md).
 

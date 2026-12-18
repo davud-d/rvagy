@@ -2,8 +2,7 @@
 
 Implements `/v1/models` and `/v1/chat/completions` with usage,
 `x-ratelimit-*` headers, SSE streaming, and `reasoning_effort`.
-Bridges Antigravity's Cloud Code Assist by default; `--mock` serves
-deterministic replies and `--upstream` proxies to a real provider.
+Mock by default. Select --antigravity or --upstream explicitly for live use.
 
     python3 -m openai_proxy.server --port 8787
     python3 -m openai_proxy.server --upstream https://api.openai.com \\
@@ -14,6 +13,9 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import ipaddress
+from collections import deque
+from itertools import chain
 import json
 import math
 import os
@@ -39,7 +41,6 @@ try:  # module run: python3 -m openai_proxy.server
         collapse_models,
         content_text,
         extract_tool_calls,
-        load_cli_models,
         load_credentials,
         make_tool_call,
         merge_models,
@@ -62,7 +63,6 @@ except ImportError:  # script run: python3 openai_proxy/server.py
         collapse_models,
         content_text,
         extract_tool_calls,
-        load_cli_models,
         load_credentials,
         make_tool_call,
         merge_models,
@@ -209,6 +209,32 @@ class Config:
     log_file: str | None = None
     # Extra source to merge into the live catalog. None uses `fetchAvailableModels` only.
     cli_models: Any = None
+    log_content: bool = False
+    text_tools: bool = False
+    max_concurrent: int = 4
+    max_rpm: int = 30
+
+
+class LiveBudget:
+    """Shared rolling request budget for all live POST routes, including SSE."""
+
+    def __init__(self, config: Config) -> None:
+        self.slots = threading.BoundedSemaphore(config.max_concurrent)
+        self.maximum = config.max_rpm
+        self.starts: deque[float] = deque()
+        self.lock = threading.Lock()
+
+    def acquire(self) -> int:
+        with self.lock:
+            now = time.monotonic()
+            while self.starts and self.starts[0] <= now - 60:
+                self.starts.popleft()
+            if len(self.starts) >= self.maximum:
+                return max(1, math.ceil(self.starts[0] + 60 - now))
+            if not self.slots.acquire(blocking=False):
+                return 1
+            self.starts.append(now)
+            return 0
 
 
 class Window:
@@ -535,8 +561,9 @@ class AntigravityBackend:
     # `agy usage` spawns the CLI and makes a network request, so cache it briefly.
     LIMITS_TTL_SECONDS = 60.0
 
-    def __init__(self, client: AntigravityClient, cli_models: Any = None) -> None:
+    def __init__(self, client: AntigravityClient, cli_models: Any = None, *, text_tools: bool = False) -> None:
         self.client = client
+        self.text_tools = text_tools
         # Server catalog omits model families disabled for the account while the
         # CLI still lists them (`gemini-4-neon-*`, etc.), so `/v1/models` merges
         # both lists. None skips the CLI call.
@@ -554,9 +581,10 @@ class AntigravityBackend:
                 return self._models
             try:
                 live = self.client.models()
-            except AntigravityError:
-                if not self._models:
-                    raise  # first fetch failed — surface the error directly
+            except AntigravityError as exc:
+                if (not self._models or (exc.status or 502) < 500
+                        or time.monotonic() - self._models_at >= 2 * self.MODEL_TTL_SECONDS):
+                    raise
                 return self._models
             extra = self._cli_models() if self._cli_models is not None else []
             self._models = merge_models(live, extra)
@@ -598,8 +626,8 @@ class AntigravityBackend:
         model = self.resolve(body)
         payload = self.client.generate(model, to_gemini_request(body))
         text, reasoning = response_text(payload)
-        calls = extract_tool_calls(payload)
-        if not calls:
+        calls = checked_tool_calls(body, payload)
+        if not calls and self.text_tools:
             calls, text = fallback_tool_calls(body, text)
         content: Any = text if text else (None if calls else "")
         message: dict[str, Any] = {"role": "assistant", "content": content}
@@ -625,14 +653,19 @@ class AntigravityBackend:
             "system_fingerprint": SYSTEM_FINGERPRINT,
         }
 
-    def stream(self, body: dict) -> Iterator[dict]:
+    def start_stream(self, body: dict) -> tuple[str, Iterator[dict]]:
+        # Obtain the first upstream result before committing to HTTP 200.
         model = self.resolve(body)
+        events = self.stream(body, model)
+        return model, chain((next(events),), events)
+
+    def stream(self, body: dict, model: str) -> Iterator[dict]:
         finish = "stop"
         usage: dict | None = None
         calls_seen = False
         # Hold text until stream end when tools are declared so a text-formatted
         # tool call can still be converted into native tool_calls.
-        buffering = bool(requested_tool_names(body))
+        buffering = self.text_tools and bool(requested_tool_names(body))
         buffer: list[str] = []
 
         for payload in self.client.stream(model, to_gemini_request(body)):
@@ -648,7 +681,7 @@ class AntigravityBackend:
                         buffer.clear()
                 else:
                     yield {"text": text}
-            calls = extract_tool_calls(payload)
+            calls = checked_tool_calls(body, payload)
             if calls:
                 calls_seen = True
                 yield {"tool_calls": [make_tool_call(call) for call in calls]}
@@ -708,16 +741,30 @@ def require_model(body: dict) -> str:
 TOOL_CALL_BUFFER_CHARS = 2000
 
 
-def fallback_tool_calls(body: dict, text: str) -> tuple[list[dict], str]:
-    """Convert text-formatted tool calls into native tool_calls when possible."""
-    if not text:
-        return [], text
+def allowed_tools(body: dict) -> set[str]:
     names = requested_tool_names(body)
-    if not names:
-        return [], text
-    if body.get("tool_choice") == "none":
-        return [], text
-    if isinstance(body.get("response_format"), dict):
+    choice = body.get("tool_choice")
+    if isinstance(choice, dict):
+        function = choice.get("function")
+        selected = function.get("name") if isinstance(function, dict) else None
+        names = {name for name in names if name == selected}
+    elif choice not in (None, "auto", "required"):
+        return set()
+    return names
+
+
+def checked_tool_calls(body: dict, payload: dict) -> list[dict]:
+    calls = extract_tool_calls(payload)
+    if calls:
+        allowed = allowed_tools(body)
+        if any(call['name'] not in allowed for call in calls):
+            raise AntigravityError('Provider returned a disallowed tool', status=502)
+    return calls
+
+
+def fallback_tool_calls(body: dict, text: str) -> tuple[list[dict], str]:
+    names = allowed_tools(body)
+    if not text or not names or isinstance(body.get("response_format"), dict):
         return [], text
     return tool_calls_from_text(text, names)
 
@@ -737,6 +784,12 @@ def build_antigravity_client(config: "Config") -> AntigravityClient:
 class Handler(BaseHTTPRequestHandler):
     server_version = f"openai-proxy/{VERSION}"
     protocol_version = "HTTP/1.1"
+    timeout = 30
+
+    def end_headers(self) -> None:
+        if self.close_connection:
+            self.send_header('Connection', 'close')
+        super().end_headers()
 
     @property
     def state(self) -> State:
@@ -747,7 +800,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.log  # type: ignore[attr-defined]
 
     def log_message(self, format: str, *args: Any) -> None:
-        sys.stderr.write("%s %s\n" % (self.address_string(), format % args))
+        # Search terms and other query parameters may contain private text.
+        if format.startswith('"%s"') and args:
+            args = (str(args[0]).split('?', 1)[0], *args[1:])
+        super().log_message(format, *args)
 
     # -- responses --
 
@@ -755,6 +811,7 @@ class Handler(BaseHTTPRequestHandler):
         data = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
         for name, value in (headers or {}).items():
             self.send_header(name, value)
@@ -774,6 +831,8 @@ class Handler(BaseHTTPRequestHandler):
         param: str | None = None,
         headers: dict[str, str] | None = None,
     ) -> None:
+        if status == 429:
+            type_ = 'rate_limit_error'
         payload = {"error": {"message": message, "type": type_, "param": param, "code": code}}
         self._send_json(status, payload, headers)
 
@@ -784,8 +843,6 @@ class Handler(BaseHTTPRequestHandler):
     # -- helpers --
 
     def _authorized(self) -> bool:
-        if self.state.config.upstream:
-            return True
         api_key = self.state.config.api_key
         if not api_key:
             return True
@@ -813,17 +870,20 @@ class Handler(BaseHTTPRequestHandler):
             length = 0
         if length <= 0:
             return b""
-        return self.rfile.read(min(length, MAX_BODY_BYTES))
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise ConnectionError('Incomplete POST body')
+        return data
 
     def _json_body(self) -> dict | None:
         """Read and parse the request body, answering in the OpenAI error shape."""
         raw = self._read_body()
         try:
             body = json.loads(raw or b"{}")
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError):
             self._error(
                 400,
-                f"We could not parse the JSON body of your request: {exc.msg}.",
+                "We could not parse the JSON body of your request.",
                 code="invalid_json",
             )
             return None
@@ -999,10 +1059,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._serve_dashboard(path)
         if path == "/healthz":
             return self._send_json(200, {"status": "ok", "mode": self._mode(), "version": VERSION})
-        if self.state.config.upstream and path.startswith("/v1"):
-            return self._proxy(None)
         if not self._authorized():
             return
+        if self.state.config.upstream and path.startswith("/v1/"):
+            return self._proxy(None)
         if path == "/dashboard/api/overview":
             return self._dashboard_overview()
         if path == "/dashboard/api/limits":
@@ -1061,10 +1121,40 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0]
-        if self.state.config.upstream and path.startswith("/v1"):
-            return self._proxy(self._read_body())
+        self.close_connection = True  # Never reuse a connection with unread POST bytes.
+        if self.headers.get('Origin') and not self.state.config.api_key:
+            return self._error(403, 'Browser POST requests require a configured proxy key.')
         if not self._authorized():
             return
+        lengths = self.headers.get_all('Content-Length', [])
+        if (self.headers.get('Transfer-Encoding') is not None or len(lengths) > 1
+                or (lengths and not re.fullmatch(r'[0-9]{1,19}', lengths[0]))):
+            return self._error(400, 'Invalid request framing.', code='invalid_request')
+        if lengths and int(lengths[0]) > MAX_BODY_BYTES:
+            return self._error(413, 'Request body too large.', code='request_too_large')
+        upstream = self.state.config.upstream and path.startswith('/v1/')
+        live = upstream or (self.antigravity is not None and path in (
+            '/v1/chat/completions', '/v1/messages', '/v1/responses'))
+        if not live:
+            return self._dispatch_post(path)
+        budget = self.server.budget
+        retry = budget.acquire()
+        if retry:
+            headers = {'Retry-After': str(retry)}
+            message = 'Local live request budget exceeded.'
+            if path == '/v1/messages':
+                return self._send_json(429, {'type': 'error', 'error': {
+                    'type': 'rate_limit_error', 'message': message}}, headers)
+            return self._error(429, message, type_='rate_limit_error',
+                               code='rate_limit_exceeded', headers=headers)
+        try:
+            if upstream:
+                return self._proxy(self._read_body())
+            return self._dispatch_post(path)
+        finally:
+            budget.slots.release()
+
+    def _dispatch_post(self, path: str) -> None:
         backend = self.antigravity
         if path == "/v1/messages":
             return self._messages()
@@ -1195,7 +1285,7 @@ class Handler(BaseHTTPRequestHandler):
             effort=str(body.get("reasoning_effort") or "medium"),
         )
         try:
-            model = backend.resolve(body)
+            model, events = backend.start_stream(body)
         except AntigravityError as exc:
             record["status"] = "error"
             record["error"] = {
@@ -1235,7 +1325,7 @@ class Handler(BaseHTTPRequestHandler):
                     ],
                 }
             )
-            for event in backend.stream(body):
+            for event in events:
                 if "reasoning" in event:
                     reasoning_parts.append(str(event["reasoning"]))
                     emit(
@@ -1348,8 +1438,7 @@ class Handler(BaseHTTPRequestHandler):
         """Stream a chat.completions body; validation runs before the SSE headers."""
         backend = self.antigravity
         if backend is not None:
-            backend.resolve(chat)
-            return backend.stream(chat)
+            return backend.start_stream(chat)[1]
         return mock_events(mock_completion(chat, self.state), self.state.config.chunk_delay)
 
     def _write_event(self, name: str, payload: dict) -> None:
@@ -1741,7 +1830,7 @@ class Handler(BaseHTTPRequestHandler):
             headers["Content-Type"] = self.headers.get("content-type", "application/json")
         if config.upstream_key:
             headers["Authorization"] = f"Bearer {config.upstream_key}"
-        elif self.headers.get("authorization"):
+        elif not config.api_key and self.headers.get("authorization"):
             headers["Authorization"] = self.headers["authorization"]
         for name in ("openai-beta", "openai-organization", "openai-project"):
             value = self.headers.get(name)
@@ -1814,17 +1903,29 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(host: str, port: int, config: Config) -> ThreadingHTTPServer:
+    if config.upstream and (config.antigravity or config.antigravity_client is not None):
+        raise ValueError('Choose exactly one live provider')
+    if config.max_rpm < 1 or config.max_concurrent < 1:
+        raise ValueError('Live request limits must be positive')
+    if not (config.api_key or '').strip():
+        try:
+            local = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            local = host == 'localhost'
+        if not local:
+            raise ValueError('Set OPENAI_PROXY_KEY before binding outside loopback')
     server = ThreadingHTTPServer((host, port), Handler)
+    server.budget = LiveBudget(config)
     server.daemon_threads = True
     server.state = State(config)  # type: ignore[attr-defined]
-    server.log = RequestLog(config.log_file)  # type: ignore[attr-defined]
+    server.log = RequestLog(config.log_file, include_content=config.log_content)  # type: ignore[attr-defined]
     if config.antigravity_client is not None:
         server.antigravity = AntigravityBackend(  # type: ignore[attr-defined]
-            config.antigravity_client, cli_models=config.cli_models
+            config.antigravity_client, cli_models=config.cli_models, text_tools=config.text_tools
         )
     elif config.antigravity:
         server.antigravity = AntigravityBackend(  # type: ignore[attr-defined]
-            build_antigravity_client(config), cli_models=config.cli_models
+            build_antigravity_client(config), cli_models=config.cli_models, text_tools=config.text_tools
         )
     else:
         server.antigravity = None  # type: ignore[attr-defined]
@@ -1838,7 +1939,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--api-key", default=None, help="require this key in Authorization: Bearer")
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
         "--upstream",
         default=None,
         help="base URL of a real OpenAI-compatible provider, e.g. https://api.openai.com",
@@ -1849,15 +1951,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rpm-scale", type=float, default=1.0, help="RPM limit multiplier")
     parser.add_argument("--tpm-scale", type=float, default=1.0, help="TPM limit multiplier")
     parser.add_argument("--chunk-delay", type=float, default=0.0, help="delay between SSE chunks, sec")
-    parser.add_argument(
+    modes.add_argument(
         "--mock",
         action="store_true",
         help="mock mode: deterministic replies, no live calls",
     )
-    parser.add_argument(
+    modes.add_argument(
         "--antigravity",
         action="store_true",
-        help="Antigravity mode (the default; kept for compatibility)",
+        help="Explicit live bridge (risk of Antigravity suspension)",
     )
     parser.add_argument(
         "--antigravity-base",
@@ -1881,14 +1983,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-log", action="store_true", help="keep the request journal in memory only"
     )
+    parser.add_argument('--log-content', action='store_true', help='Include sensitive prompts and responses in the journal')
+    parser.add_argument('--text-tools', action='store_true', help='Allow text examples to become tool calls (unsafe)')
+    parser.add_argument('--max-concurrent', type=int, default=4)
+    parser.add_argument('--max-rpm', type=int, default=30)
     args = parser.parse_args(argv)
-
-    # Antigravity is the default backend; --mock and --upstream select the
-    # other two modes. --antigravity stays as an alias for older commands.
-    antigravity = not (args.mock or args.upstream)
+    antigravity = args.antigravity
+    if args.upstream is not None:
+        target = urlparse(args.upstream)
+        if target.scheme not in ('https', 'http') or not target.hostname or target.username is not None:
+            parser.error('Expected an HTTP(S) upstream without embedded credentials')
+    if antigravity:
+        print('Warning: unofficial bridge; Antigravity access may be suspended. https://antigravity.google/docs/faq/', file=sys.stderr)
     config = Config(
         api_key=args.api_key or os.environ.get("OPENAI_PROXY_KEY"),
-        upstream=args.upstream or os.environ.get("OPENAI_UPSTREAM"),
+        upstream=args.upstream,
+        log_content=args.log_content,
+        text_tools=args.text_tools,
+        max_concurrent=args.max_concurrent,
+        max_rpm=args.max_rpm,
         upstream_key=args.upstream_key or os.environ.get("OPENAI_API_KEY"),
         rpm_scale=args.rpm_scale,
         tpm_scale=args.tpm_scale,
@@ -1900,10 +2013,12 @@ def main(argv: list[str] | None = None) -> int:
         log_file=None
         if args.no_log
         else (args.log_file or os.environ.get("OPENAI_PROXY_LOG") or default_log_path()),
-        # In live mode, `/v1/models` is merged with the CLI's own model list.
-        cli_models=load_cli_models if antigravity else None,
+        # The provider catalog, not the installed CLI, determines account access.
     )
-    server = make_server(args.host, args.port, config)
+    try:
+        server = make_server(args.host, args.port, config)
+    except ValueError as exc:
+        parser.error(str(exc))
     host, port = server.server_address[:2]
     if config.antigravity:
         mode = f"antigravity -> {config.antigravity_base or BASE_URL}"

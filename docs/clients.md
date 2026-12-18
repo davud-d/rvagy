@@ -16,7 +16,7 @@ curl -fsS http://127.0.0.1:8787/v1/chat/completions \
 
 Look for `mode: "mock"` in the health response and `[mock:claude-opus-5-5]` in `choices[0].message.content`. For a stream, add `"stream":true` to the request object and `-N` to curl. Read `choices[0].delta.content` from the `data:` events until `data: [DONE]`.
 
-For a real reply, restart the server without `--mock`: Antigravity mode is the default ([install and run](../README.md#install-and-run)). This uses your `agy` account quota. The mock catalog already uses the IDs Antigravity serves, so the same model works in both modes; `/v1/models` in Antigravity mode lists what your account actually has. The Python, Node and Rust examples also accept that ID in `RVAGY_MODEL`.
+Mock is the default. Use `--upstream` for an authorized API. The unofficial `--antigravity` bridge consumes `agy` quota and risks suspension ([details](../README.md#install-and-run)). Check `/v1/models` after switching; mock IDs are not guaranteed to be available. The Python, Node and Rust examples also accept that ID in `RVAGY_MODEL`.
 
 Keep the server on loopback. If you set `OPENAI_PROXY_KEY` in the server environment, set `RVAGY_KEY` to the same value in the client terminal. Add `-H "Authorization: Bearer $RVAGY_KEY"` to the curl API requests. This key is for rvagy; do not give clients your `agy` OAuth token.
 

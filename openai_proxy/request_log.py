@@ -5,15 +5,19 @@ path is given, appends them to a JSONL file so daily totals survive restarts.
 Text is clipped to keep memory bounded; the token breakdown is computed here
 so the dashboard reads one consistent shape.
 
-Records contain prompt text, so the file is created with 0600 permissions.
+Content is opt-in. Legacy content is hidden on read, not erased on disk.
 `--no-log` keeps everything in memory only.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
+import stat
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -23,6 +27,9 @@ from typing import Any
 MAX_TEXT_CHARS = 8_000
 MAX_PROMPT_CHARS = 16_000
 MAX_REASONING_CHARS = 4_000
+MAX_TOOL_ARGUMENT_CHARS = 8_000
+MAX_TOOL_CALLS = 32
+MAX_LINE_BYTES = 1_048_576
 MEMORY_RECORDS = 500
 FILE_RECORDS = 5_000
 RETENTION_DAYS = 30
@@ -38,6 +45,8 @@ def _warn(message: str) -> None:
 
 def _int(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
         return 0
     return max(0, int(value))
 
@@ -75,25 +84,38 @@ def _empty_day() -> dict:
     }
 
 
-def _estimate_tokens(text: str) -> int:
-    """Rough token estimate without a tokenizer: ~4 characters per token."""
-    if not text:
-        return 0
-    return max(1, (len(text) + 3) // 4)
+def _fingerprints(request: Any, key: bytes) -> list[bytes]:
+    """Compare four-character blocks without keeping a plaintext prompt."""
+    prompt = request.get("prompt") if isinstance(request, dict) else None
+    if not isinstance(prompt, str):
+        return []
+    digest = hashlib.blake2b(key=key, digest_size=16)
+    blocks = []
+    for start in range(0, min(len(prompt), MAX_PROMPT_CHARS), 4):
+        digest.update(prompt[start:start + 4].encode("utf-8", "surrogatepass"))
+        blocks.append(digest.digest())
+    return blocks
 
 
-def _prefix_tokens(previous: str, current: str) -> int:
-    """Tokens shared as a prefix with the previous request (approximate)."""
-    if not previous or not current:
-        return 0
-    limit = min(len(previous), len(current))
-    index = 0
-    while index < limit and previous[index] == current[index]:
-        index += 1
-    cut = previous.rfind("\n", 0, index)
-    if cut > 0:
-        index = cut
-    return _estimate_tokens(previous[:index])
+def _metadata(record: dict) -> dict:
+    """Allow only known fields, including when reading older journal formats."""
+    result = {name: record[name] for name in (
+        "id", "time", "iso", "model", "requested_model", "effort", "mode", "status",
+        "stream", "interrupted", "latency_ms", "messages", "tools",
+    ) if isinstance(record.get(name), (str, int, float))}
+    for name, keys in (("usage", ("prompt", "completion", "total", "cached", "reasoning")),
+                       ("tokens", ("prompt", "completion", "total", "cached", "matched", "reused", "new"))):
+        data = record.get(name)
+        if isinstance(data, dict):
+            result[name] = {k: _int(data[k]) for k in keys if k in data and data[k] is not None}
+            result[name].setdefault("cached", None)
+            if name == "tokens":
+                result[name]["cache_source"] = "reported" if data.get("cache_source") == "reported" else "estimated"
+    result.update(request={}, response={}, error=None)
+    error = record.get("error")
+    if isinstance(error, dict) and isinstance(error.get("status"), int):
+        result["error"] = {"status": error["status"]}
+    return result
 
 
 def usage_summary(usage: dict | None) -> dict:
@@ -151,13 +173,18 @@ def _summary(record: dict) -> dict:
 class RequestLog:
     """Ring buffer of requests plus optional JSONL persistence."""
 
-    def __init__(self, path: str | None = None) -> None:
+    def __init__(self, path: str | None = None, *, include_content: bool = False) -> None:
         self._lock = threading.Lock()
         self._records: deque[dict] = deque()
         self._by_id: dict[str, dict] = {}
         self._daily: dict[str, dict] = {}
         self._models: dict[str, dict] = {}
-        self._last_prompt = ""
+        self._include_content = include_content
+        self._hash_key = os.urandom(32)
+        self._last_prompt: list[bytes] = []
+        self._file_count = 0
+        self._next_expiry = math.inf
+        self._needs_separator = False
         self._total = 0
         self._path = os.path.expanduser(path) if path else None
         self._file_ok = True
@@ -168,7 +195,10 @@ class RequestLog:
 
     def add(self, record: dict) -> dict:
         """Store a finished request and compute its token breakdown."""
-        payload = json.loads(json.dumps(record, ensure_ascii=False, default=str))
+        blocks = _fingerprints(record.get("request"), self._hash_key)
+        payload = _metadata(record)
+        if self._include_content:
+            payload = json.loads(json.dumps(record, ensure_ascii=False, default=str))
         with self._lock:
             payload["time"] = float(payload.get("time") or time.time())
             payload.setdefault("id", "req_" + uuid.uuid4().hex[:24])
@@ -177,7 +207,8 @@ class RequestLog:
                 payload["request"] = {}
             if not isinstance(payload.get("response"), dict):
                 payload["response"] = {}
-            self._clip(payload)
+            if self._include_content:
+                self._clip(payload)
 
             usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
             prompt = _int(usage.get("prompt"))
@@ -185,9 +216,12 @@ class RequestLog:
             total = _int(usage.get("total")) or prompt + completion
             cached = usage.get("cached")
             cached = cached if isinstance(cached, int) and not isinstance(cached, bool) else None
-            prompt_text = str(payload["request"].get("prompt") or "")
-            matched = _prefix_tokens(self._last_prompt, prompt_text)
-            self._last_prompt = prompt_text
+            matched = 0
+            for previous, current in zip(self._last_prompt, blocks):
+                if previous != current:
+                    break
+                matched += 1
+            self._last_prompt = blocks
             reused = cached if cached is not None else matched
             reused = min(reused, prompt)
             payload["tokens"] = {
@@ -218,6 +252,20 @@ class RequestLog:
         if isinstance(response, dict):
             response["text"] = _clip(response.get("text"), MAX_TEXT_CHARS)
             response["reasoning"] = _clip(response.get("reasoning"), MAX_REASONING_CHARS)
+            calls = response.get("tool_calls")
+            response["tool_calls"] = []
+            remaining = MAX_TOOL_ARGUMENT_CHARS
+            for call in calls[:MAX_TOOL_CALLS] if isinstance(calls, list) else []:
+                if not isinstance(call, dict):
+                    continue
+                args = call.get("arguments", "")
+                if not isinstance(args, str):
+                    args = json.dumps(args, ensure_ascii=False)
+                clipped = _clip(args, remaining)[:remaining]
+                remaining -= len(clipped)
+                response["tool_calls"].append({
+                    "name": _clip(call.get("name"), 256), "arguments": clipped,
+                })
         error = record.get("error")
         if isinstance(error, dict):
             error["message"] = _clip(error.get("message"), 2_000)
@@ -380,40 +428,89 @@ class RequestLog:
 
     # -- persistence ---
 
-    def _load(self) -> None:
-        path = self._path
-        if not path or not os.path.exists(path):
-            return
-        rows: list[dict] = []
+    @staticmethod
+    def _open(path: str, flags: int, mode: str):
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags, 0o600)
         try:
-            with open(path, "r", encoding="utf-8") as stream:
-                for line in stream:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(row, dict) and isinstance(row.get("id"), str):
-                        rows.append(row)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError("expected a regular, unlinked journal file")
+            os.fchmod(fd, 0o600)
+            return os.fdopen(fd, mode)
+        except Exception:
+            os.close(fd)
+            raise
+
+    def _load(self, *, startup: bool = True) -> None:
+        if not self._path:
+            return
+        try:
+            with self._open(self._path, os.O_RDONLY, "rb") as stream:
+                self._scan(stream, startup)
+        except FileNotFoundError:
+            if not startup:
+                raise
         except OSError as exc:
             self._file_ok = False
-            _warn(f"could not read the request journal: {exc}")
-            return
+            _warn(f"could not read or compact the request journal: {exc}")
 
-        cutoff = time.time() - RETENTION_DAYS * 86_400
-        kept = [row for row in rows if _safe_time(row.get("time")) >= cutoff][-FILE_RECORDS:]
-        if len(kept) != len(rows):
-            self._rewrite(kept)
-        for row in kept:
-            row.setdefault("status", "ok")
-            if not isinstance(row.get("tokens"), dict):
-                row["tokens"] = self._tokens_for(row)
-            self._ingest(row)
-        if kept:
-            request = kept[-1].get("request")
-            self._last_prompt = str(request.get("prompt") or "") if isinstance(request, dict) else ""
+    def _scan(self, stream, startup: bool) -> None:
+        # Store offsets, not decoded rows. Even a huge legacy tool call must
+        # survive compaction unchanged without being loaded into memory.
+        kept: deque[tuple[int, int, float]] = deque(maxlen=FILE_RECORDS)
+        now = time.time()
+        compact = False
+        while True:
+            start = stream.tell()
+            line = stream.readline(MAX_LINE_BYTES + 1)
+            if not line:
+                break
+            expiry = math.inf
+            if len(line) > MAX_LINE_BYTES:
+                while line and not line.endswith(b"\n"):
+                    line = stream.readline(MAX_LINE_BYTES)
+            else:
+                try:
+                    row = json.loads(line)
+                    if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                        continue
+                    timestamp = _safe_time(row.get("time"))
+                    if not math.isfinite(timestamp):
+                        continue
+                    _day_key(timestamp)
+                except (ValueError, OverflowError, OSError, RecursionError):
+                    continue
+                expiry = timestamp + RETENTION_DAYS * 86_400
+                if expiry < now:
+                    compact = True
+                    continue
+            compact |= len(kept) == FILE_RECORDS
+            kept.append((start, stream.tell() - start, expiry))
+
+        if stream.tell():
+            stream.seek(-1, os.SEEK_END)
+            self._needs_separator = stream.read(1) != b"\n"
+        self._file_count = len(kept)
+        self._next_expiry = min((expiry for _, _, expiry in kept), default=math.inf)
+        if startup:
+            for start, length, _ in kept:
+                if length > MAX_LINE_BYTES:
+                    continue
+                stream.seek(start)
+                row = json.loads(stream.read(length))
+                if self._include_content:
+                    self._clip(row)
+                else:
+                    row = _metadata(row)
+                row.setdefault("status", "ok")
+                if not isinstance(row.get("tokens"), dict):
+                    row["tokens"] = self._tokens_for(row)
+                self._ingest(row)
+            if self._records:
+                self._last_prompt = _fingerprints(self._records[-1].get("request"), self._hash_key)
+        if compact:
+            self._rewrite(stream, kept)
 
     def _persist(self, record: dict) -> None:
         if not self._path or not self._file_ok:
@@ -421,33 +518,42 @@ class RequestLog:
         try:
             directory = os.path.dirname(self._path)
             if directory:
-                os.makedirs(directory, exist_ok=True)
-            line = json.dumps(record, ensure_ascii=False) + "\n"
-            handle = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(handle, "a", encoding="utf-8") as stream:
-                stream.write(line)
+                os.makedirs(directory, mode=0o700, exist_ok=True)
+            line = json.dumps(record, ensure_ascii=False).encode("utf-8", "backslashreplace") + b"\n"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+            with self._open(self._path, flags, "ab") as stream:
+                stream.write(b"\n" + line if self._needs_separator else line)
+            self._needs_separator = False
+            self._file_count += 1
+            self._next_expiry = min(self._next_expiry, record["time"] + RETENTION_DAYS * 86_400)
+            # Amortize rewrites instead of copying the entire file on every append.
+            if self._file_count >= FILE_RECORDS + max(1, FILE_RECORDS // 20) or time.time() > self._next_expiry:
+                self._load(startup=False)
         except OSError as exc:
             self._file_ok = False
             _warn(f"request journal disabled: {exc}")
 
-    def _rewrite(self, rows: list[dict]) -> None:
+    def _rewrite(self, source, kept: deque[tuple[int, int, float]]) -> None:
         path = self._path
         if not path:
             return
-        temporary = path + ".tmp"
+        fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".journal-")
         try:
-            directory = os.path.dirname(path)
-            if directory:
-                os.makedirs(directory, exist_ok=True)
-            with open(temporary, "w", encoding="utf-8") as stream:
-                for row in rows:
-                    stream.write(json.dumps(row, ensure_ascii=False) + "\n")
-            os.chmod(temporary, 0o600)
+            with os.fdopen(fd, "wb") as output:
+                os.fchmod(output.fileno(), 0o600)
+                for start, length, _ in kept:
+                    source.seek(start)
+                    while length:
+                        chunk = source.read(min(length, 65536))
+                        if not chunk:
+                            raise OSError("journal truncated during compaction")
+                        output.write(chunk)
+                        length -= len(chunk)
+                output.flush()
+                os.fsync(output.fileno())
             os.replace(temporary, path)
-        except OSError as exc:
-            self._file_ok = False
-            _warn(f"could not compact the request journal: {exc}")
+        finally:
             try:
                 os.unlink(temporary)
-            except OSError:
+            except FileNotFoundError:
                 pass

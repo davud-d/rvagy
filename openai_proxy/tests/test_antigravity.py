@@ -472,7 +472,17 @@ class ProxyTest(unittest.TestCase):
         self.assertNotIn("additionalProperties", declaration["parameters"])
         self.assertEqual(sent["toolConfig"]["functionCallingConfig"]["mode"], "AUTO")
 
+    def test_text_examples_stay_text_by_default(self):
+        for stream in (False, True):
+            body = dict(CHAT, messages=[{"role": "user", "content": "TEXT_TOOL: weather?"}],
+                        tools=TOOLS, stream=stream)
+            status, _, raw = self.request("/v1/chat/completions", body, method="POST")
+            self.assertEqual(status, 200)
+            self.assertIn(b'<tool_use>', raw)
+            self.assertNotIn(b'"tool_calls"', raw)
+
     def test_text_tool_call_becomes_native(self):
+        self.server.antigravity.text_tools = True
         body = dict(CHAT, messages=[{"role": "user", "content": "TEXT_TOOL: weather?"}], tools=TOOLS)
         status, _, raw = self.request("/v1/chat/completions", body, method="POST")
         self.assertEqual(status, 200)
@@ -513,6 +523,7 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(finishes, ["tool_calls"])
 
     def test_streaming_text_tool_call_becomes_native(self):
+        self.server.antigravity.text_tools = True
         body = dict(
             CHAT,
             messages=[{"role": "user", "content": "TEXT_TOOL: weather?"}],
